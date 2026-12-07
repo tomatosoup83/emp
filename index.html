@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#100c19" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+  <meta name="apple-mobile-web-app-title" content="emp" />
+  <title>˖˚⊹ emp</title>
+  <link rel="manifest" href="manifest.webmanifest?v=0.6.10" />
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png?v=0.6.10" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png?v=0.6.10" />
+  <link rel="icon" type="image/png" href="icons/empicon.png" />
+  <link rel="stylesheet" href="css/hotwire.css?v=0.6.10" />
+  <script type="importmap">
+    {
+      "imports": {
+        "./js/api.js": "./js/api.js?v=0.6.10",
+        "./js/audio.js": "./js/audio.js?v=0.6.10",
+        "./js/dsp.js": "./js/dsp.js?v=0.6.10",
+        "./js/md5.js": "./js/md5.js?v=0.6.10",
+        "./js/pitch-shift.js": "./js/pitch-shift.js?v=0.6.10",
+        "./js/replaygain.js": "./js/replaygain.js?v=0.6.10",
+        "./js/ui.js": "./js/ui.js?v=0.6.10"
+      }
+    }
+  </script>
+</head>
+<body>
+  <!-- LOGIN VIEW (shown when unauthenticated) -->
+  <div id="login-view" class="login-view hidden">
+    <div class="login-topbar">
+      <span class="brand-mark"><span class="brand-glyph">˖˚⊹</span> emp</span>
+      <button id="login-theme-btn" class="link-btn" type="button">theme: hotwire dark</button>
+    </div>
+
+    <div class="login-box">
+      <h1 class="login-title"><span class="brand-glyph">˖˚⊹</span> emp // login</h1>
+      <p class="login-sub">connect to your navidrome opensubsonic server</p>
+      <div class="login-rule"></div>
+
+      <form id="login-form" novalidate>
+        <div class="field">
+          <label for="login-server">server url <span class="muted">(optional)</span></label>
+          <input
+            id="login-server"
+            name="server"
+            type="url"
+            placeholder="leave blank for same-origin /rest/* via caddy"
+            autocomplete="url"
+            spellcheck="false"
+          />
+          <div class="field-hint">
+            remote/local testing: <code>http://192.168.1.50:4533</code> or <code>https://music.example.com</code>.<br />
+            leave empty once hosted alongside navidrome via caddy.
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="login-user">username</label>
+          <input
+            id="login-user"
+            name="username"
+            type="text"
+            autocomplete="username"
+            spellcheck="false"
+            required
+          />
+        </div>
+
+        <div class="field">
+          <label for="login-pass">password</label>
+          <input
+            id="login-pass"
+            name="password"
+            type="password"
+            autocomplete="current-password"
+            required
+          />
+        </div>
+
+        <div id="login-error" class="error-box hidden" role="alert"></div>
+
+        <div class="login-actions">
+          <button id="login-submit" class="hw-btn hw-btn-pink" type="submit">connect</button>
+          <span id="login-status" class="muted"></span>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MAIN APPLICATION SHELL -->
+  <div id="app-view" class="app-view hidden">
+    <!-- Top brand bar + collapsible server status -->
+    <header id="topstrip">
+      <div class="brand-mark"><span class="brand-glyph">˖˚⊹</span> emp</div>
+      <div id="acc-info">
+        <button
+          id="btn-topstrip-toggle"
+          class="link-btn"
+          type="button"
+          aria-expanded="false"
+          aria-controls="topstrip-details"
+          title="toggle server &amp; dsp info"
+        >info</button>
+        <span class="muted">·</span>
+        <span id="acc-user" class="pink-badge"></span>
+        <span class="muted">·</span>
+        <button id="btn-refresh" class="link-btn" type="button" title="reload library from server">sync</button>
+        <span class="muted">·</span>
+        <button id="btn-logout" class="link-btn" type="button" title="sign out or switch server">logout</button>
+      </div>
+    </header>
+    <div id="topstrip-details" class="topstrip-details hidden">
+      <div id="srv-info">emp // connecting...</div>
+    </div>
+
+    <!-- Flat lowercase toolbar (#ops) -->
+    <nav id="ops" aria-label="toolbar">
+      <button id="opa-srch" class="op-btn" type="button" title="filter current directory (/)">[ / ]</button>
+      <button id="opa-q" class="op-btn" type="button" title="playback queue (q)">[ q ]</button>
+      <button id="opa-auc" class="op-btn" type="button" title="audio dsp, eq, reverb, replaygain, speed &amp; pitch (e)">[ eq ]</button>
+      <button id="opa-cfg" class="op-btn" type="button" title="settings &amp; theme">[ cfg ]</button>
+      <span id="ops-spacer"></span>
+      <span id="ops-hint">space: play · q: queue · s: shf · r: rpt · e: eq · /: find</span>
+    </nav>
+
+    <!-- Collapsible toolbar drawer -->
+    <section id="op-drawer" class="op-drawer hidden" aria-live="polite">
+      <!-- Filter panel ([ / ]) -->
+      <div id="panel-srch" class="drawer-panel hidden">
+        <div class="drawer-row">
+          <label for="filter-input" class="drawer-label">filter:</label>
+          <input
+            id="filter-input"
+            type="text"
+            placeholder="type to filter artists, albums, or tracks..."
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <button id="filter-clear" class="hw-btn" type="button">clear</button>
+          <span id="filter-count" class="muted"></span>
+        </div>
+      </div>
+
+      <!-- Queue panel ([ q ]) -->
+      <div id="panel-q" class="drawer-panel hidden">
+        <div class="q-topbar">
+          <span id="q-summary" class="drawer-label">queue (0 tracks)</span>
+          <span class="dsp-spacer"></span>
+          <button id="q-btn-shf" class="hw-btn dsp-sm-btn" type="button" title="toggle shuffle (s)">shf: off</button>
+          <button id="q-btn-rpt" class="hw-btn dsp-sm-btn" type="button" title="cycle repeat mode (r)">rpt: off</button>
+          <button id="q-btn-clear-up" class="hw-btn dsp-sm-btn" type="button" title="remove all tracks except current">clear upcoming</button>
+          <button id="q-btn-clear-all" class="hw-btn dsp-sm-btn" type="button" title="stop and clear queue">clear all</button>
+        </div>
+        <div id="q-empty" class="q-empty">queue is empty — play a track or click +q to enqueue</div>
+        <div id="q-list-wrap" class="q-list-wrap hidden">
+          <table class="q-table">
+            <tbody id="q-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Audio Engine & DSP panel ([ eq ]) -->
+      <div id="panel-auc" class="drawer-panel hidden">
+        <div class="dsp-topbar">
+          <span class="drawer-label">audio engine &amp; dsp</span>
+          <span id="dsp-deck-status" class="dsp-status-pill">deck a · standby: idle</span>
+          <span id="dsp-mode-note" class="dsp-note hidden"></span>
+          <span class="dsp-spacer"></span>
+          <button id="dsp-bypass-all" class="hw-btn" type="button">bypass all dsp: off</button>
+        </div>
+
+        <div class="dsp-grid">
+          <!-- Left column: Dual-Deck, Speed/Pitch, Reverb & Limiter -->
+          <div class="dsp-col">
+            <!-- Dual-Deck Gapless & Crossfade -->
+            <div class="dsp-box">
+              <div class="dsp-box-head">
+                <span class="dsp-box-title">dual-deck transitions</span>
+                <label class="dsp-check">
+                  <input id="dsp-gapless" type="checkbox" checked />
+                  <span>gapless preload</span>
+                </label>
+              </div>
+              <div class="dsp-ctrl-row">
+                <label for="dsp-crossfade" class="dsp-ctrl-label">crossfade:</label>
+                <input id="dsp-crossfade" type="range" min="0" max="8" step="0.5" value="0" />
+                <span id="dsp-crossfade-val" class="dsp-val">0.0s</span>
+              </div>
+            </div>
+
+            <!-- Speed & Pitch (Linked + WASM Independent) -->
+            <div class="dsp-box">
+              <div class="dsp-box-head">
+                <span class="dsp-box-title">speed &amp; pitch</span>
+                <div class="dsp-seg">
+                  <button id="dsp-mode-linked" class="hw-btn dsp-seg-btn active" type="button">linked</button>
+                  <button id="dsp-mode-indep" class="hw-btn dsp-seg-btn" type="button">indep (wasm)</button>
+                </div>
+                <button id="dsp-pitch-reset" class="hw-btn dsp-sm-btn" type="button">reset</button>
+              </div>
+
+              <div class="dsp-ctrl-row">
+                <label for="dsp-speed" class="dsp-ctrl-label">speed:</label>
+                <input id="dsp-speed" type="range" min="0.5" max="2.0" step="0.01" value="1.0" />
+                <span id="dsp-speed-val" class="dsp-val">1.00x</span>
+                <button class="hw-btn dsp-sm-btn dsp-speed-preset" data-speed="0.85" type="button">0.85x</button>
+                <button class="hw-btn dsp-sm-btn dsp-speed-preset" data-speed="1.00" type="button">1x</button>
+                <button class="hw-btn dsp-sm-btn dsp-speed-preset" data-speed="1.25" type="button">1.25x</button>
+              </div>
+
+              <div class="dsp-ctrl-row">
+                <label for="dsp-pitch" class="dsp-ctrl-label">pitch:</label>
+                <input id="dsp-pitch" type="range" min="-12" max="12" step="0.1" value="0" />
+                <span id="dsp-pitch-val" class="dsp-val">0.0 st</span>
+              </div>
+              <div id="dsp-wasm-status" class="dsp-subnote">mode: vinyl linked (speed shifts pitch naturally)</div>
+            </div>
+
+            <!-- Reverb & Limiter -->
+            <div class="dsp-box">
+              <div class="dsp-box-head">
+                <span class="dsp-box-title">reverb &amp; limiter</span>
+                <label class="dsp-check">
+                  <input id="dsp-rev-on" type="checkbox" />
+                  <span>reverb</span>
+                </label>
+                <select id="dsp-rev-preset" class="dsp-select">
+                  <option value="room">room</option>
+                  <option value="hall" selected>hall</option>
+                  <option value="plate">plate</option>
+                  <option value="cathedral">cathedral</option>
+                </select>
+              </div>
+
+              <div class="dsp-ctrl-row">
+                <label for="dsp-rev-wet" class="dsp-ctrl-label">wet:</label>
+                <input id="dsp-rev-wet" type="range" min="0" max="100" step="1" value="28" />
+                <span id="dsp-rev-wet-val" class="dsp-val">28%</span>
+                <label for="dsp-rev-decay" class="dsp-ctrl-label">decay:</label>
+                <input id="dsp-rev-decay" type="range" min="0.4" max="4.5" step="0.1" value="2.0" />
+                <span id="dsp-rev-decay-val" class="dsp-val">2.0s</span>
+              </div>
+
+              <div class="dsp-ctrl-row">
+                <label for="dsp-limiter" class="dsp-ctrl-label">limiter:</label>
+                <select id="dsp-limiter" class="dsp-select">
+                  <option value="off">off</option>
+                  <option value="soft" selected>soft limiter</option>
+                  <option value="night">night drc</option>
+                </select>
+                <span id="dsp-gr" class="dsp-val muted">gr: 0.0 db</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right column: 10-Band Graphic EQ & ReplayGain -->
+          <div class="dsp-col">
+            <div class="dsp-box dsp-eq-box">
+              <div class="dsp-box-head">
+                <span class="dsp-box-title">10-band equalizer</span>
+                <label class="dsp-check">
+                  <input id="dsp-eq-on" type="checkbox" />
+                  <span>enabled</span>
+                </label>
+                <select id="dsp-eq-preset" class="dsp-select">
+                  <option value="flat">flat</option>
+                  <option value="bass">bass boost</option>
+                  <option value="vocal">vocal</option>
+                  <option value="vshape">v-shape</option>
+                  <option value="treble">treble</option>
+                  <option value="latenight">late night</option>
+                  <option value="custom">custom</option>
+                </select>
+                <button id="dsp-eq-reset" class="hw-btn dsp-sm-btn" type="button">reset</button>
+              </div>
+              <div id="dsp-eq-sliders" class="eq-rack" aria-label="10-band graphic equalizer sliders"></div>
+              <div class="dsp-subnote">double-click any slider to reset to 0 db</div>
+            </div>
+
+            <!-- ReplayGain -->
+            <div class="dsp-box">
+              <div class="dsp-box-head">
+                <span class="dsp-box-title">replaygain</span>
+                <select id="dsp-rg-mode" class="dsp-select" aria-label="replaygain mode">
+                  <option value="off">off</option>
+                  <option value="album" selected>album</option>
+                  <option value="track">track</option>
+                  <option value="auto">auto (album/track)</option>
+                </select>
+                <label class="dsp-check">
+                  <input id="dsp-rg-clip" type="checkbox" checked />
+                  <span>prevent clipping</span>
+                </label>
+              </div>
+              <div class="dsp-ctrl-row">
+                <label for="dsp-rg-preamp" class="dsp-ctrl-label">preamp:</label>
+                <input id="dsp-rg-preamp" type="range" min="-12" max="12" step="0.5" value="0" />
+                <span id="dsp-rg-preamp-val" class="dsp-val">0.0 db</span>
+                <label for="dsp-rg-fallback" class="dsp-ctrl-label">untagged:</label>
+                <input id="dsp-rg-fallback" type="range" min="-12" max="6" step="0.5" value="-6" />
+                <span id="dsp-rg-fallback-val" class="dsp-val">-6.0 db</span>
+              </div>
+              <div id="dsp-rg-info" class="dsp-subnote">replaygain: album mode (waiting for track)</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Settings panel ([ cfg ]) -->
+      <div id="panel-cfg" class="drawer-panel hidden">
+        <div class="drawer-row">
+          <label for="theme-select" class="drawer-label">theme:</label>
+          <select id="theme-select">
+            <option value="dark">0 | hotwire dark</option>
+            <option value="light">1 | hotwire light</option>
+          </select>
+
+          <span class="drawer-sep">|</span>
+          <span class="muted">server: <code id="cfg-server"></code></span>
+          <span class="drawer-sep">|</span>
+          <span class="muted">engine: <code id="cfg-engine">webaudio-buf (raw)</code></span>
+          <span class="drawer-sep">|</span>
+          <button id="cfg-clear-cache" class="hw-btn" type="button">clear cache</button>
+          <button id="cfg-switch-server" class="hw-btn" type="button">switch server / logout</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Breadcrumb / path bar (#path) -->
+    <div id="path-wrap">
+      <div id="path" role="navigation" aria-label="breadcrumb">
+        <button id="btn-tree-toggle" class="path-tree-btn" type="button" title="toggle directory tree (t)">tree</button>
+        <div id="breadcrumbs" class="breadcrumbs"></div>
+      </div>
+      <div id="path-meta" class="path-meta"></div>
+    </div>
+
+    <!-- Main workspace: Collapsible Tree (#tree) + File Listing (#files-pane) -->
+    <main id="workspace">
+      <aside id="tree" class="tree-pane" aria-label="directory tree">
+        <div class="tree-toolbar">
+          <button id="tree-root-btn" class="tree-tool-btn" type="button" title="go to root (/)">root</button>
+          <button id="tree-locate-btn" class="tree-tool-btn" type="button" title="locate current folder in tree">loc</button>
+          <button id="tree-collapse-btn" class="tree-tool-btn" type="button" title="collapse all expanded artists">–</button>
+          <span id="tree-count" class="tree-count"></span>
+        </div>
+        <div id="tree-list" class="tree-list"></div>
+      </aside>
+
+      <section id="files-pane" class="files-pane">
+        <!-- Album info header (shown only at /Artist/Album level) -->
+        <div id="album-header" class="album-header hidden">
+          <img id="album-cover" class="album-cover" alt="" loading="lazy" />
+          <div class="album-meta">
+            <div id="album-title" class="album-title"></div>
+            <div id="album-sub" class="album-sub"></div>
+            <div class="album-actions">
+              <button id="btn-play-album" class="hw-btn hw-btn-pink" type="button">▶ play album</button>
+              <button id="btn-queue-album" class="hw-btn" type="button">+ queue</button>
+              <button id="btn-queue-album-next" class="hw-btn" type="button">+ next</button>
+              <button id="btn-up-artist" class="hw-btn" type="button">↑ parent</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Loading / empty / error banner inside browser -->
+        <div id="browser-status" class="browser-status hidden"></div>
+
+        <!-- File listing table -->
+        <div id="files-wrap" class="files-wrap">
+          <table id="files">
+            <thead id="files-head"></thead>
+            <tbody id="files-body"></tbody>
+          </table>
+        </div>
+
+        <!-- Footer navigation -->
+        <footer id="browser-footer" class="browser-footer">
+          <span id="footer-summary" class="muted"></span>
+          <span class="footer-links">
+            <button id="footer-up" class="link-btn" type="button">up</button>
+            <span class="muted">·</span>
+            <button id="footer-root" class="link-btn" type="button">root (/)</button>
+          </span>
+        </footer>
+      </section>
+    </main>
+
+    <!-- Non-blocking toast for playback/API errors -->
+    <div id="toast" class="toast hidden" role="status"></div>
+
+    <!-- Collapsed player restore tab -->
+    <button id="btn-player-expand" class="player-expand-tab hidden" type="button" title="expand audio player (m)">▲ player</button>
+
+    <!-- Fixed Bottom Audio Player Bar (#widget) -->
+    <div id="widget" class="player-widget">
+      <div class="player-top">
+        <div class="player-controls">
+          <button id="btn-prev" class="pbtn" type="button" title="previous track (j)">⏮</button>
+          <button id="btn-play" class="pbtn pbtn-main" type="button" title="play / pause (space / p)">▶</button>
+          <button id="btn-next" class="pbtn" type="button" title="next track (l)">⏭</button>
+          <button id="btn-shuffle" class="pbtn pbtn-mode" type="button" title="toggle shuffle (s)">shf</button>
+          <button id="btn-repeat" class="pbtn pbtn-mode" type="button" title="cycle repeat: off / all / one (r)">rpt</button>
+        </div>
+
+        <div id="np-inf" class="np-inf">
+          <img id="np-cover" class="np-cover hidden" alt="" />
+          <div class="np-text">
+            <div id="np-title" class="np-title">no track loaded</div>
+            <div id="np-sub" class="np-sub">select a track from an album to play</div>
+          </div>
+        </div>
+
+        <!-- Tiny Stereo L/R Peak Meter -->
+        <div class="vu-wrap" title="stereo peak meter (l / r)">
+          <div class="vu-labels">
+            <span>l</span>
+            <span>r</span>
+          </div>
+          <canvas id="vu-canvas" width="86" height="14"></canvas>
+        </div>
+
+        <!-- Sharp Volume Ruler -->
+        <div class="vol-wrap">
+          <div
+            id="pvol"
+            class="pvol"
+            role="slider"
+            tabindex="0"
+            aria-label="volume"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow="80"
+            title="click, drag, or scroll volume (double-click to mute)"
+          >
+            <div id="pvol-fill" class="pvol-fill"></div>
+            <span id="pvol-label" class="pvol-label">vol 80</span>
+          </div>
+        </div>
+
+        <button id="btn-player-collapse" class="pbtn pbtn-collapse" type="button" title="collapse player bar (m)">–</button>
+      </div>
+
+      <!-- Sharp Ruler Seek Bar -->
+      <div class="player-bottom">
+        <span id="pbar-cur" class="pbar-time pbar-cur">0:00</span>
+        <div
+          id="pbar"
+          class="pbar"
+          role="slider"
+          tabindex="0"
+          aria-label="seek position"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow="0"
+        >
+          <div id="pbar-buf" class="pbar-buf"></div>
+          <div id="pbar-pos" class="pbar-pos"></div>
+          <div id="pbar-ticks" class="pbar-ticks"></div>
+        </div>
+        <span id="pbar-dur" class="pbar-time pbar-dur">0:00</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Cover art quick lightbox -->
+  <div id="lightbox" class="lightbox hidden" role="dialog" aria-label="album cover">
+    <img id="lightbox-img" alt="album cover" />
+  </div>
+
+  <script type="module" src="js/main.js?v=0.6.10"></script>
+</body>
+</html>

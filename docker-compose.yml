@@ -1,0 +1,13 @@
+services:
+  emp:
+    build: .
+    image: emp:latest
+    container_name: emp
+    restart: unless-stopped
+    ports:
+      - "${EMP_PORT:-6767}:6767"
+    environment:
+      PORT: 6767
+      NAVIDROME_UPSTREAM: ${NAVIDROME_UPSTREAM:-host.docker.internal:4533}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

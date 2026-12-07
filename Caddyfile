@@ -1,0 +1,35 @@
+# Caddyfile for hosting emp alongside Navidrome on your Raspberry Pi.
+# Serves the static frontend and reverse-proxies OpenSubsonic API (/rest/*)
+# on a single port to avoid browser CORS issues and enable full Web Audio API.
+#
+# Defaults:
+#   - Listens on port 6767 (override via PORT env var)
+#   - Proxies /rest/* to host.docker.internal:4533 (override via NAVIDROME_UPSTREAM)
+#   - On the emp login page, leave "Server URL" blank to use same-origin /rest/*
+
+{
+	auto_https off
+}
+
+:{$PORT:6767} {
+	# Reverse-proxy OpenSubsonic API & raw audio streams to Navidrome
+	handle /rest/* {
+		reverse_proxy {$NAVIDROME_UPSTREAM:host.docker.internal:4533}
+	}
+
+	# Serve static frontend files
+	handle {
+		root * /srv/emp
+		encode gzip zstd
+
+		# Always revalidate app HTML/CSS/JS/manifest/icons via ETag (instant 304 when unchanged, never stale on deploy)
+		@appAssets path / *.html /manifest.webmanifest /css/* /js/*.js /icons/*
+		header @appAssets Cache-Control "no-cache"
+
+		# Cache vendored WASM bundle and local fonts long-term
+		@staticImmutable path /js/vendor/* /fonts/*
+		header @staticImmutable Cache-Control "public, max-age=31536000, immutable"
+
+		file_server
+	}
+}
