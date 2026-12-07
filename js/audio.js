@@ -8,7 +8,88 @@ import {
 
 const VOLUME_STORAGE_KEY = 'emp_volume_v1';
 const PLAYBACK_STORAGE_KEY = 'emp_playback_v1';
+const TRANSCODE_STORAGE_KEY = 'emp_transcode_v1';
 const PRELOAD_WINDOW_SEC = 20;
+
+/**
+ * Extensible catalog of stream / transcode formats.
+ * Add future formats here and the UI automatically picks them up
+ * in both the stream and fallback selectors.
+ */
+export const TRANSCODE_FORMATS = Object.freeze([
+  Object.freeze({
+    id: 'raw',
+    label: 'raw (original)',
+    shortLabel: 'raw',
+    subsonicFormat: 'raw',
+    supportsBitrate: false,
+    fallbackEligible: false,
+  }),
+  Object.freeze({
+    id: 'flac',
+    label: 'flac (lossless)',
+    shortLabel: 'flac',
+    subsonicFormat: 'flac',
+    supportsBitrate: false,
+    fallbackEligible: true,
+  }),
+  Object.freeze({
+    id: 'opus',
+    label: 'opus',
+    shortLabel: 'opus',
+    subsonicFormat: 'opus',
+    supportsBitrate: true,
+    fallbackEligible: true,
+  }),
+  Object.freeze({
+    id: 'aac',
+    label: 'aac',
+    shortLabel: 'aac',
+    subsonicFormat: 'aac',
+    supportsBitrate: true,
+    fallbackEligible: true,
+  }),
+]);
+
+export const TRANSCODE_BITRATES = Object.freeze([196, 256, 320]);
+const DEFAULT_TRANSCODE_BITRATE = 256;
+
+export function getTranscodeFormatById(id) {
+  return TRANSCODE_FORMATS.find((f) => f.id === id) || TRANSCODE_FORMATS[0];
+}
+
+export function getFallbackFormats() {
+  return TRANSCODE_FORMATS.filter((f) => f.fallbackEligible);
+}
+
+export function getFallbackFormatById(id) {
+  const fallbacks = getFallbackFormats();
+  return fallbacks.find((f) => f.id === id) || fallbacks[0];
+}
+
+export function normalizeTranscodeBitrate(value) {
+  const n = Number(value);
+  return TRANSCODE_BITRATES.includes(n) ? n : DEFAULT_TRANSCODE_BITRATE;
+}
+
+function detectBrowserAlacSupport() {
+  try {
+    if (typeof document === 'undefined') return true;
+    const probe = document.createElement('audio');
+    if (!probe || typeof probe.canPlayType !== 'function') return true;
+    return probe.canPlayType('audio/mp4; codecs="alac"') !== '';
+  } catch {
+    return true;
+  }
+}
+
+function isLikelyAlacTrack(track) {
+  if (!track) return false;
+  const suffix = (track.suffix || '').toLowerCase();
+  const contentType = (track.contentType || '').toLowerCase();
+  const isMp4Audio = suffix === 'm4a' || contentType === 'audio/mp4' || contentType === 'audio/x-m4a';
+  return isMp4Audio && Number(track.bitDepth || 0) > 0;
+}
 
 function clamp(val, min, max) {
   return Math.max(min, Math.min(max, val));
@@ -126,6 +207,15 @@ export class AudioEngine extends EventTarget {
     this.repeatMode = savedCfg.repeatMode; // 'off' | 'all' | 'one'
     this.shuffleEnabled = savedCfg.shuffleEnabled;
 
+    // Stream & Transcoding settings (independent of DSP effects / bypass)
+    const savedTranscode = this.#loadTranscodeConfig();
+    this.transcodeFormat = savedTranscode.format; // 'raw' | 'flac' | 'opus' | 'aac'
+    this.transcodeBitrate = savedTranscode.bitrate; // 196 | 256 | 320
+    this.autoFallback = savedTranscode.autoFallback;
+    this.fallbackFormat = savedTranscode.fallbackFormat; // 'flac' | 'opus' | 'aac'
+    this._browserSupportsAlac = detectBrowserAlacSupport();
+    this.activeStreamInfo = null; // { formatId, requestedFormatId, subsonicFormat, maxBitRate, label, isFallback, passthrough, reason }
+
     this.audioMode = 'webaudio';
     this.audioCtx = null;
     this.inputGain = null;
@@ -165,11 +255,11 @@ export class AudioEngine extends EventTarget {
     this.downloadProgress = 0; // 0..1 while fetching active track
 
     // Preloaded next track (decoded AudioBuffer ready for sample-accurate start)
-    this.preloaded = null; // { track, buffer }
+    this.preloaded = null; // { track, buffer, streamInfo }
     this.preloadingTrack = null; // track currently being fetched/decoded
 
     // Scheduled gapless / crossfade handoff on standbyDeck
-    this.scheduledNext = null; // { track, buffer, source, deck, startTime, fadeDur, rate }
+    this.scheduledNext = null; // { track, buffer, streamInfo, source, deck, startTime, fadeDur, rate }
     this._promoteTimer = null;
     this._preloadTimer = null;
 
@@ -254,6 +344,45 @@ export class AudioEngine extends EventTarget {
           pitchSemitones: this.pitchSemitones,
           repeatMode: this.repeatMode,
           shuffleEnabled: this.shuffleEnabled,
+        })
+      );
+    } catch {
+      // ignore
+    }
+  }
+
+  #loadTranscodeConfig() {
+    const defaultFallback = getFallbackFormats()[0]?.id || 'flac';
+    const defaults = {
+      format: 'raw',
+      bitrate: DEFAULT_TRANSCODE_BITRATE,
+      autoFallback: true,
+      fallbackFormat: defaultFallback,
+    };
+    try {
+      const raw = localStorage.getItem(TRANSCODE_STORAGE_KEY);
+      if (!raw) return defaults;
+      const p = JSON.parse(raw);
+      return {
+        format: getTranscodeFormatById(p.format).id,
+        bitrate: normalizeTranscodeBitrate(p.bitrate),
+        autoFallback: p.autoFallback !== undefined ? Boolean(p.autoFallback) : true,
+        fallbackFormat: getFallbackFormatById(p.fallbackFormat).id,
+      };
+    } catch {
+      return defaults;
+    }
+  }
+
+  #saveTranscodeConfig() {
+    try {
+      localStorage.setItem(
+        TRANSCODE_STORAGE_KEY,
+        JSON.stringify({
+          format: this.transcodeFormat,
+          bitrate: this.transcodeBitrate,
+          autoFallback: this.autoFallback,
+          fallbackFormat: this.fallbackFormat,
         })
       );
     } catch {
@@ -465,11 +594,80 @@ export class AudioEngine extends EventTarget {
   // FETCH & DECODE (with streaming download progress + AbortController)
   // =========================================================================
 
-  async #fetchAndDecode(track, signal, onProgress = null) {
-    const url = this.api.getStreamUrl(track.id);
+  #effectiveBitrateForProfile(profile) {
+    return profile?.supportsBitrate ? this.transcodeBitrate : null;
+  }
+
+  #formatStreamLabel(profile, bitrate, { passthrough = false, requestedFormatId = '' } = {}) {
+    if (passthrough) {
+      return `raw (already ${requestedFormatId})`;
+    }
+    if (bitrate) {
+      return `${profile.shortLabel} ${bitrate}k`;
+    }
+    return profile.shortLabel;
+  }
+
+  #resolveInitialStreamPlan(track) {
+    const requested = getTranscodeFormatById(this.transcodeFormat);
+
+    // Explicit transcode format selected (non-raw)
+    if (requested.id !== 'raw') {
+      const suffix = (track?.suffix || '').toLowerCase();
+      // Avoid redundant server re-encoding when track is already lossless in the target format
+      if (requested.subsonicFormat === 'flac' && suffix === 'flac' && !requested.supportsBitrate) {
+        return {
+          profile: getTranscodeFormatById('raw'),
+          maxBitRate: null,
+          requestedFormatId: requested.id,
+          isFallback: false,
+          passthrough: true,
+          reason: 'already flac',
+        };
+      }
+      return {
+        profile: requested,
+        maxBitRate: this.#effectiveBitrateForProfile(requested),
+        requestedFormatId: requested.id,
+        isFallback: false,
+        passthrough: false,
+        reason: '',
+      };
+    }
+
+    // Raw mode with automatic fallback: skip doomed ALAC raw fetch on browsers without ALAC support
+    if (this.autoFallback && !this._browserSupportsAlac && isLikelyAlacTrack(track)) {
+      const fallback = getFallbackFormatById(this.fallbackFormat);
+      return {
+        profile: fallback,
+        maxBitRate: this.#effectiveBitrateForProfile(fallback),
+        requestedFormatId: 'raw',
+        isFallback: true,
+        passthrough: false,
+        reason: 'alac unsupported by browser',
+      };
+    }
+
+    return {
+      profile: requested,
+      maxBitRate: null,
+      requestedFormatId: 'raw',
+      isFallback: false,
+      passthrough: false,
+      reason: '',
+    };
+  }
+
+  async #fetchAndDecodeWithProfile(track, profile, maxBitRate, signal, onProgress = null) {
+    const url = this.api.getStreamUrl(track.id, {
+      format: profile.subsonicFormat,
+      maxBitRate,
+    });
     const res = await fetch(url, { method: 'GET', credentials: 'omit', signal });
     if (!res.ok) {
-      throw new Error(`Stream request failed (HTTP ${res.status})`);
+      const err = new Error(`Stream request failed (HTTP ${res.status})`);
+      err.stage = 'fetch';
+      throw err;
     }
 
     let arrayBuffer;
@@ -501,7 +699,83 @@ export class AudioEngine extends EventTarget {
       throw new DOMException('Aborted', 'AbortError');
     }
 
-    return decodeAudioCompat(this.audioCtx, arrayBuffer);
+    try {
+      return await decodeAudioCompat(this.audioCtx, arrayBuffer);
+    } catch (decodeErr) {
+      if (decodeErr && typeof decodeErr === 'object') {
+        decodeErr.stage = 'decode';
+      }
+      throw decodeErr;
+    }
+  }
+
+  async #fetchAndDecode(track, signal, onProgress = null) {
+    const plan = this.#resolveInitialStreamPlan(track);
+
+    try {
+      const buffer = await this.#fetchAndDecodeWithProfile(
+        track,
+        plan.profile,
+        plan.maxBitRate,
+        signal,
+        onProgress
+      );
+      return {
+        buffer,
+        streamInfo: {
+          formatId: plan.profile.id,
+          requestedFormatId: plan.requestedFormatId,
+          subsonicFormat: plan.profile.subsonicFormat,
+          maxBitRate: plan.maxBitRate,
+          label: this.#formatStreamLabel(plan.profile, plan.maxBitRate, {
+            passthrough: plan.passthrough,
+            requestedFormatId: plan.requestedFormatId,
+          }),
+          isFallback: plan.isFallback,
+          passthrough: plan.passthrough,
+          reason: plan.reason,
+        },
+      };
+    } catch (err) {
+      if (signal.aborted || (err && err.name === 'AbortError')) {
+        throw err;
+      }
+
+      // Reactive automatic fallback when raw audio cannot be decoded by the browser
+      const canFallback =
+        this.autoFallback &&
+        plan.profile.id === 'raw' &&
+        !plan.isFallback &&
+        err?.stage === 'decode';
+
+      if (!canFallback) {
+        throw err;
+      }
+
+      const fallback = getFallbackFormatById(this.fallbackFormat);
+      const fallbackBitrate = this.#effectiveBitrateForProfile(fallback);
+      if (onProgress) onProgress(0);
+      const buffer = await this.#fetchAndDecodeWithProfile(
+        track,
+        fallback,
+        fallbackBitrate,
+        signal,
+        onProgress
+      );
+      return {
+        buffer,
+        streamInfo: {
+          formatId: fallback.id,
+          requestedFormatId: 'raw',
+          subsonicFormat: fallback.subsonicFormat,
+          maxBitRate: fallbackBitrate,
+          label: this.#formatStreamLabel(fallback, fallbackBitrate),
+          isFallback: true,
+          passthrough: false,
+          reason: 'raw decode failed',
+        },
+      };
+    }
   }
 
   // =========================================================================
@@ -793,7 +1067,11 @@ export class AudioEngine extends EventTarget {
     if (nextTrack.id === this.currentTrack.id) {
       if (!this.preloaded || this.preloaded.buffer !== this.activeBuffer) {
         this.#abortPreload();
-        this.preloaded = { track: nextTrack, buffer: this.activeBuffer };
+        this.preloaded = {
+          track: nextTrack,
+          buffer: this.activeBuffer,
+          streamInfo: this.activeStreamInfo,
+        };
         this.#emitDeckChange();
       }
       this.#schedulePreloadedNext();
@@ -829,11 +1107,11 @@ export class AudioEngine extends EventTarget {
     this.#emitDeckChange();
 
     try {
-      const buffer = await this.#fetchAndDecode(track, ctrl.signal);
+      const { buffer, streamInfo } = await this.#fetchAndDecode(track, ctrl.signal);
       if (gen !== this._preloadGen) return;
       this.preloadingTrack = null;
       this._preloadFetchCtrl = null;
-      this.preloaded = { track, buffer };
+      this.preloaded = { track, buffer, streamInfo };
       this.#emitDeckChange();
       if (this.isPlaying) {
         this.#schedulePreloadedNext();
@@ -924,6 +1202,7 @@ export class AudioEngine extends EventTarget {
       nextIndex: nextIdx,
       track: nextTrack,
       buffer: nextBuffer,
+      streamInfo: this.preloaded.streamInfo || null,
       source,
       deck: this.standbyDeck,
       startTime,
@@ -987,6 +1266,7 @@ export class AudioEngine extends EventTarget {
     this.standbyDeck = oldDeck;
     this.activeSource = sched.source;
     this.activeBuffer = sched.buffer;
+    this.activeStreamInfo = sched.streamInfo || null;
     this.preloaded = null;
 
     this.currentIndex = sched.nextIndex;
@@ -1026,6 +1306,7 @@ export class AudioEngine extends EventTarget {
     this.#emitPlayState();
     this.#emitDeckChange();
     this.#emitDspChange();
+    this.#emitTranscodeChange();
     this.#emitQueueChange();
     this.#emitTimeUpdate();
 
@@ -1093,25 +1374,29 @@ export class AudioEngine extends EventTarget {
 
     // Instant 0ms start if we already decoded this exact track in standby!
     if (usePreloadedIfMatch && this.preloaded && this.preloaded.track.id === track.id) {
-      const { buffer } = this.preloaded;
+      const { buffer, streamInfo } = this.preloaded;
       this.preloaded = null;
       this.#abortPreload();
       this.activeBuffer = buffer;
+      this.activeStreamInfo = streamInfo || null;
       this.downloadProgress = 1;
       this.#updateMediaSessionMetadata(track);
       this.#emitDeckChange();
+      this.#emitTranscodeChange();
       this.#startActiveBufferAt(0, { fadeInMs: 4 });
       return;
     }
 
     this.#clearPreloaded();
     this.activeBuffer = null;
+    this.activeStreamInfo = null;
     this.pausedOffset = 0;
     this.downloadProgress = 0;
     this.isPlaying = false;
     this.isLoading = true;
     this.#startKeepalive();
     this.#emitPlayState();
+    this.#emitTranscodeChange();
     this.#updateMediaSessionMetadata(track);
     this.#updateMediaSessionPositionState();
     this.#emitTimeUpdate();
@@ -1120,7 +1405,7 @@ export class AudioEngine extends EventTarget {
     this._activeFetchCtrl = ctrl;
 
     try {
-      const buffer = await this.#fetchAndDecode(track, ctrl.signal, (ratio) => {
+      const { buffer, streamInfo } = await this.#fetchAndDecode(track, ctrl.signal, (ratio) => {
         if (gen !== this._loadGen) return;
         this.downloadProgress = ratio;
         this.#emitTimeUpdate();
@@ -1129,7 +1414,9 @@ export class AudioEngine extends EventTarget {
       if (gen !== this._loadGen) return;
       this._activeFetchCtrl = null;
       this.activeBuffer = buffer;
+      this.activeStreamInfo = streamInfo || null;
       this.downloadProgress = 1;
+      this.#emitTranscodeChange();
       if (this._pauseAfterLoad) {
         this._pauseAfterLoad = false;
         this.isLoading = false;
@@ -1150,6 +1437,7 @@ export class AudioEngine extends EventTarget {
       this.isPlaying = false;
       this.#pauseKeepalive();
       this.#emitPlayState();
+      this.#emitTranscodeChange();
       this.#updateMediaSessionState('paused');
       this.dispatchEvent(new CustomEvent('error', {
         detail: {
@@ -1287,6 +1575,7 @@ export class AudioEngine extends EventTarget {
     this.#stopSourceSafe(this.activeSource);
     this.activeSource = null;
     this.activeBuffer = null;
+    this.activeStreamInfo = null;
     this.#stopUiTicker();
     this._pauseAfterLoad = false;
     this.#pauseKeepalive();
@@ -1311,6 +1600,7 @@ export class AudioEngine extends EventTarget {
     this.#emitPlayState();
     this.#emitDeckChange();
     this.#emitDspChange();
+    this.#emitTranscodeChange();
     this.#emitQueueChange();
     this.dispatchEvent(new CustomEvent('trackchange', {
       detail: { track: null, index: -1, queue: [] },
@@ -1787,6 +2077,71 @@ export class AudioEngine extends EventTarget {
     this.#emitDspChange();
   }
 
+  // =========================================================================
+  // STREAM & TRANSCODING CONTROLS (independent of DSP effects / bypass)
+  // =========================================================================
+
+  #invalidateStandbyForTranscodeChange() {
+    const isRepeatOneSameBuffer =
+      this.preloaded && this.activeBuffer && this.preloaded.buffer === this.activeBuffer;
+    if (!isRepeatOneSameBuffer) {
+      this.#clearPreloaded();
+    }
+    this.#resyncStandbyQueue();
+  }
+
+  setTranscodeFormat(formatId) {
+    const next = getTranscodeFormatById(formatId).id;
+    if (this.transcodeFormat === next) return;
+    this.transcodeFormat = next;
+    this.#saveTranscodeConfig();
+    this.#invalidateStandbyForTranscodeChange();
+    this.#emitTranscodeChange();
+  }
+
+  setTranscodeBitrate(bitrateKbps) {
+    const next = normalizeTranscodeBitrate(bitrateKbps);
+    if (this.transcodeBitrate === next) return;
+    this.transcodeBitrate = next;
+    this.#saveTranscodeConfig();
+    this.#invalidateStandbyForTranscodeChange();
+    this.#emitTranscodeChange();
+  }
+
+  setAutoFallback(enabled) {
+    const next = Boolean(enabled);
+    if (this.autoFallback === next) return;
+    this.autoFallback = next;
+    this.#saveTranscodeConfig();
+    this.#invalidateStandbyForTranscodeChange();
+    this.#emitTranscodeChange();
+  }
+
+  setFallbackFormat(formatId) {
+    const next = getFallbackFormatById(formatId).id;
+    if (this.fallbackFormat === next) return;
+    this.fallbackFormat = next;
+    this.#saveTranscodeConfig();
+    this.#invalidateStandbyForTranscodeChange();
+    this.#emitTranscodeChange();
+  }
+
+  getTranscodeState() {
+    return {
+      format: this.transcodeFormat,
+      formatSpec: getTranscodeFormatById(this.transcodeFormat),
+      bitrate: this.transcodeBitrate,
+      bitrates: TRANSCODE_BITRATES,
+      autoFallback: this.autoFallback,
+      fallbackFormat: this.fallbackFormat,
+      fallbackSpec: getFallbackFormatById(this.fallbackFormat),
+      formats: TRANSCODE_FORMATS,
+      fallbackFormats: getFallbackFormats(),
+      activeStream: this.activeStreamInfo,
+      browserSupportsAlac: this._browserSupportsAlac,
+    };
+  }
+
   getLimiterReductionDb() {
     return this.dsp.getLimiterReductionDb();
   }
@@ -1861,6 +2216,12 @@ export class AudioEngine extends EventTarget {
   #emitDspChange() {
     this.dispatchEvent(new CustomEvent('dspchange', {
       detail: this.getDspState(),
+    }));
+  }
+
+  #emitTranscodeChange() {
+    this.dispatchEvent(new CustomEvent('transcodechange', {
+      detail: this.getTranscodeState(),
     }));
   }
 

@@ -13,17 +13,17 @@
   <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png?v=0.6.10" />
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png?v=0.6.10" />
   <link rel="icon" type="image/png" href="icons/empicon.png" />
-  <link rel="stylesheet" href="css/hotwire.css?v=0.6.10" />
+  <link rel="stylesheet" href="css/hotwire.css?v=0.6.11" />
   <script type="importmap">
     {
       "imports": {
-        "./js/api.js": "./js/api.js?v=0.6.10",
-        "./js/audio.js": "./js/audio.js?v=0.6.10",
-        "./js/dsp.js": "./js/dsp.js?v=0.6.10",
-        "./js/md5.js": "./js/md5.js?v=0.6.10",
-        "./js/pitch-shift.js": "./js/pitch-shift.js?v=0.6.10",
-        "./js/replaygain.js": "./js/replaygain.js?v=0.6.10",
-        "./js/ui.js": "./js/ui.js?v=0.6.10"
+        "./js/api.js": "./js/api.js?v=0.6.11",
+        "./js/audio.js": "./js/audio.js?v=0.6.11",
+        "./js/dsp.js": "./js/dsp.js?v=0.6.11",
+        "./js/md5.js": "./js/md5.js?v=0.6.11",
+        "./js/pitch-shift.js": "./js/pitch-shift.js?v=0.6.11",
+        "./js/replaygain.js": "./js/replaygain.js?v=0.6.11",
+        "./js/ui.js": "./js/ui.js?v=0.6.11"
       }
     }
   </script>
@@ -121,7 +121,7 @@
     <nav id="ops" aria-label="toolbar">
       <button id="opa-srch" class="op-btn" type="button" title="filter current directory (/)">[ / ]</button>
       <button id="opa-q" class="op-btn" type="button" title="playback queue (q)">[ q ]</button>
-      <button id="opa-auc" class="op-btn" type="button" title="audio dsp, eq, reverb, replaygain, speed &amp; pitch (e)">[ eq ]</button>
+      <button id="opa-auc" class="op-btn" type="button" title="audio dsp, eq, reverb, replaygain, speed, pitch &amp; transcoding (e)">[ eq ]</button>
       <button id="opa-cfg" class="op-btn" type="button" title="settings &amp; theme">[ cfg ]</button>
       <span id="ops-spacer"></span>
       <span id="ops-hint">space: play · q: queue · s: shf · r: rpt · e: eq · /: find</span>
@@ -308,6 +308,31 @@
             </div>
           </div>
         </div>
+
+        <!-- Stream & Transcoding (separate from DSP effects) -->
+        <div class="transcode-section" aria-label="stream transcoding settings">
+          <div class="transcode-topbar">
+            <span class="drawer-label">stream &amp; transcoding</span>
+            <span id="tc-active-status" class="dsp-status-pill">active: idle</span>
+            <span class="dsp-spacer"></span>
+            <span class="transcode-sep-note">independent of dsp effects</span>
+          </div>
+          <div class="dsp-box transcode-box">
+            <div class="dsp-ctrl-row transcode-row">
+              <label for="tc-format" class="dsp-ctrl-label">format:</label>
+              <select id="tc-format" class="dsp-select" aria-label="stream transcode format"></select>
+              <label id="tc-bitrate-label" for="tc-bitrate" class="dsp-ctrl-label transcode-br-label">bitrate:</label>
+              <select id="tc-bitrate" class="dsp-select" aria-label="transcode bitrate"></select>
+              <label class="dsp-check transcode-check">
+                <input id="tc-auto-fallback" type="checkbox" checked />
+                <span>auto fallback</span>
+              </label>
+              <label id="tc-fallback-label" for="tc-fallback-format" class="dsp-ctrl-label transcode-fb-label">fallback to:</label>
+              <select id="tc-fallback-format" class="dsp-select" aria-label="automatic fallback format"></select>
+            </div>
+            <div id="tc-status-note" class="dsp-subnote">streams original raw files; auto-falls back to flac if browser cannot decode</div>
+          </div>
+        </div>
       </div>
 
       <!-- Settings panel ([ cfg ]) -->
@@ -472,6 +497,6 @@
     <img id="lightbox-img" alt="album cover" />
   </div>
 
-  <script type="module" src="js/main.js?v=0.6.10"></script>
+  <script type="module" src="js/main.js?v=0.6.11"></script>
 </body>
 </html>

@@ -165,6 +165,7 @@ export class CopypartyUI {
 
     this.dom = this.#queryDom();
     this.#buildEqRack();
+    this.#buildTranscodeSelectors();
     this.#initTheme();
     this.#initVuCanvas();
     this.#bindDomEvents();
@@ -244,6 +245,15 @@ export class CopypartyUI {
       dspRgFallback: $('dsp-rg-fallback'),
       dspRgFallbackVal: $('dsp-rg-fallback-val'),
       dspRgInfo: $('dsp-rg-info'),
+
+      tcActiveStatus: $('tc-active-status'),
+      tcFormat: $('tc-format'),
+      tcBitrateLabel: $('tc-bitrate-label'),
+      tcBitrate: $('tc-bitrate'),
+      tcAutoFallback: $('tc-auto-fallback'),
+      tcFallbackLabel: $('tc-fallback-label'),
+      tcFallbackFormat: $('tc-fallback-format'),
+      tcStatusNote: $('tc-status-note'),
 
       filterInput: $('filter-input'),
       filterClear: $('filter-clear'),
@@ -361,6 +371,7 @@ export class CopypartyUI {
     this.#applyDesktopLoginUI();
     this.#updateVolumeUI(this.audio.volume, this.audio.muted);
     this.#syncDspUI();
+    this.#syncTranscodeUI();
     this.#syncDeckUI();
     this.#syncQueueUI();
     this.#applyTreeVisibility();
@@ -441,12 +452,27 @@ export class CopypartyUI {
       : '';
     const modeLabel = 'webaudio-buf';
     const dspState = this.audio.getDspState();
+    const tcState = this.audio.getTranscodeState();
+    const fmtDesc = (spec) =>
+      spec.supportsBitrate ? `${spec.shortLabel} ${tcState.bitrate}k` : spec.shortLabel;
+    const streamLabel =
+      tcState.format === 'raw'
+        ? tcState.autoFallback
+          ? `raw (auto->${fmtDesc(tcState.fallbackSpec)})`
+          : 'raw'
+        : fmtDesc(tcState.formatSpec);
     const dspSummary = dspState.summaryTags.length > 0
       ? ` // dsp: ${dspState.summaryTags.join(', ')}`
       : '';
     this.dom.srvInfo.textContent =
-      `${host}${srvVer} // ${count} artists // stream: raw // ${modeLabel}${dspSummary}`;
-    this.dom.cfgEngine.textContent = `${modeLabel} (format=raw, sample-accurate gapless)`;
+      `${host}${srvVer} // ${count} artists // stream: ${streamLabel} // ${modeLabel}${dspSummary}`;
+    const engineFormatDesc =
+      tcState.format === 'raw'
+        ? tcState.autoFallback
+          ? `format=raw, auto-fallback=${fmtDesc(tcState.fallbackSpec)}`
+          : 'format=raw'
+        : `format=${fmtDesc(tcState.formatSpec)}`;
+    this.dom.cfgEngine.textContent = `${modeLabel} (${engineFormatDesc}, sample-accurate gapless)`;
     this.dom.opaAuc.classList.toggle('has-dsp', dspState.summaryTags.length > 0);
   }
 
@@ -509,6 +535,7 @@ export class CopypartyUI {
       this.#setDrawer(this.state.activeDrawer === 'auc' ? null : 'auc');
       if (this.state.activeDrawer === 'auc') {
         this.#syncDspUI();
+        this.#syncTranscodeUI();
         this.#syncDeckUI();
       }
     });
@@ -603,6 +630,20 @@ export class CopypartyUI {
     });
     this.dom.dspRgFallback.addEventListener('dblclick', () => {
       this.audio.setReplayGainFallback(-6);
+    });
+
+    // Stream & Transcoding controls (separate from DSP)
+    this.dom.tcFormat.addEventListener('change', (e) => {
+      this.audio.setTranscodeFormat(e.target.value);
+    });
+    this.dom.tcBitrate.addEventListener('change', (e) => {
+      this.audio.setTranscodeBitrate(Number(e.target.value));
+    });
+    this.dom.tcAutoFallback.addEventListener('change', (e) => {
+      this.audio.setAutoFallback(e.target.checked);
+    });
+    this.dom.tcFallbackFormat.addEventListener('change', (e) => {
+      this.audio.setFallbackFormat(e.target.value);
     });
 
     // Filter input
@@ -840,6 +881,12 @@ export class CopypartyUI {
       this.#updateTopStrip();
     });
 
+    this.audio.addEventListener('transcodechange', () => {
+      this.#syncTranscodeUI();
+      this.#updateTopStrip();
+      this.#updateNowPlayingMeta(this.audio.currentTrack);
+    });
+
     this.audio.addEventListener('deckchange', () => {
       this.#syncDeckUI();
       if (this.state.activeDrawer === 'q') {
@@ -943,6 +990,7 @@ export class CopypartyUI {
         this.#setDrawer(this.state.activeDrawer === 'auc' ? null : 'auc');
         if (this.state.activeDrawer === 'auc') {
           this.#syncDspUI();
+          this.#syncTranscodeUI();
           this.#syncDeckUI();
         }
         break;
@@ -1558,6 +1606,89 @@ export class CopypartyUI {
     );
 
     this._eqControls = { preamp, bands };
+  }
+
+  #buildTranscodeSelectors() {
+    const tc = this.audio.getTranscodeState();
+
+    this.dom.tcFormat.textContent = '';
+    for (const fmt of tc.formats) {
+      const opt = document.createElement('option');
+      opt.value = fmt.id;
+      opt.textContent = fmt.label;
+      this.dom.tcFormat.appendChild(opt);
+    }
+
+    this.dom.tcBitrate.textContent = '';
+    for (const kbps of tc.bitrates) {
+      const opt = document.createElement('option');
+      opt.value = String(kbps);
+      opt.textContent = `${kbps} kbps`;
+      this.dom.tcBitrate.appendChild(opt);
+    }
+
+    this.dom.tcFallbackFormat.textContent = '';
+    for (const fmt of tc.fallbackFormats) {
+      const opt = document.createElement('option');
+      opt.value = fmt.id;
+      opt.textContent = fmt.label;
+      this.dom.tcFallbackFormat.appendChild(opt);
+    }
+  }
+
+  #syncTranscodeUI() {
+    const tc = this.audio.getTranscodeState();
+    const isRaw = tc.format === 'raw';
+    const fbDisabled = !isRaw || !tc.autoFallback;
+    const bitrateApplicable =
+      tc.formatSpec.supportsBitrate || (isRaw && tc.autoFallback && tc.fallbackSpec.supportsBitrate);
+
+    this.dom.tcFormat.value = tc.format;
+    this.dom.tcBitrate.value = String(tc.bitrate);
+    this.dom.tcBitrate.disabled = !bitrateApplicable;
+    this.dom.tcBitrateLabel.classList.toggle('is-disabled', !bitrateApplicable);
+
+    this.dom.tcAutoFallback.checked = tc.autoFallback;
+    this.dom.tcAutoFallback.disabled = !isRaw;
+    this.dom.tcFallbackFormat.value = tc.fallbackFormat;
+    this.dom.tcFallbackFormat.disabled = fbDisabled;
+    this.dom.tcFallbackLabel.classList.toggle('is-disabled', fbDisabled);
+
+    const active = tc.activeStream;
+    let pillText = 'active: idle';
+    let isFallbackPill = false;
+    if (this.audio.isLoading && !active) {
+      pillText = 'active: loading...';
+    } else if (active) {
+      if (active.isFallback) {
+        pillText = `active: ${active.label} (auto fallback)`;
+        isFallbackPill = true;
+      } else {
+        pillText = `active: ${active.label}`;
+      }
+    }
+    this.dom.tcActiveStatus.textContent = pillText;
+    this.dom.tcActiveStatus.classList.toggle('is-fallback', isFallbackPill);
+
+    const describeSpec = (spec) =>
+      spec.supportsBitrate ? `${spec.label} @ ${tc.bitrate} kbps` : spec.label;
+
+    const pendingSuffix =
+      this.audio.currentTrack && this.audio.activeBuffer ? ' · applies to next track' : '';
+    if (!isRaw) {
+      const passthroughHint = tc.format === 'flac' ? ' (already-flac tracks pass through raw)' : '';
+      this.dom.tcStatusNote.textContent =
+        `transcoding streams via navidrome to ${describeSpec(tc.formatSpec)}${passthroughHint}${pendingSuffix}`;
+    } else if (tc.autoFallback) {
+      const activeFallbackDetail = active?.isFallback && active.reason
+        ? ` · current track: ${active.reason}`
+        : '';
+      this.dom.tcStatusNote.textContent =
+        `streams original raw files; auto-falls back to ${describeSpec(tc.fallbackSpec)} if browser cannot decode${activeFallbackDetail}`;
+    } else {
+      this.dom.tcStatusNote.textContent =
+        'streams original raw files only (auto fallback off — unsupported codecs like alac on windows will error)';
+    }
   }
 
   #syncDeckUI() {
@@ -2674,6 +2805,27 @@ export class CopypartyUI {
   // PLAYER BAR UI
   // =========================================================================
 
+  #updateNowPlayingMeta(track) {
+    if (!track) return;
+    const activeStream = this.audio.activeStreamInfo;
+    const rawSuffix = track.suffix ? track.suffix.toLowerCase() : null;
+    const isTranscoded = Boolean(activeStream && activeStream.formatId !== 'raw' && !activeStream.passthrough);
+    let fmtLabel = rawSuffix;
+    if (isTranscoded) {
+      fmtLabel = rawSuffix ? `${rawSuffix} → ${activeStream.subsonicFormat}` : activeStream.subsonicFormat;
+    }
+    const displayBitrate = isTranscoded && activeStream.maxBitRate
+      ? activeStream.maxBitRate
+      : track.bitRate;
+    const metaParts = [
+      track.artist,
+      track.album,
+      fmtLabel,
+      displayBitrate ? `${displayBitrate}k` : null,
+    ].filter(Boolean);
+    this.dom.npSub.textContent = metaParts.join(' · ');
+  }
+
   #updateNowPlaying(track) {
     if (!track) {
       this.dom.npTitle.textContent = 'no track loaded';
@@ -2685,13 +2837,7 @@ export class CopypartyUI {
     }
 
     this.dom.npTitle.textContent = track.title;
-    const metaParts = [
-      track.artist,
-      track.album,
-      track.suffix ? track.suffix.toLowerCase() : null,
-      track.bitRate ? `${track.bitRate}k` : null,
-    ].filter(Boolean);
-    this.dom.npSub.textContent = metaParts.join(' · ');
+    this.#updateNowPlayingMeta(track);
 
     if (track.coverArt) {
       this.dom.npCover.src = this.api.getCoverArtUrl(track.coverArt, 300);

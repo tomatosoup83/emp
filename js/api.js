@@ -257,8 +257,15 @@ export class NavidromeAPI extends EventTarget {
     return `${prefix}/${endpoint}?${query.toString()}`;
   }
 
-  getStreamUrl(songId) {
-    return this.buildUrl('stream', { id: songId, format: 'raw' }, { includeJson: false });
+  getStreamUrl(songId, { format = 'raw', maxBitRate = null } = {}) {
+    const params = {
+      id: songId,
+      format: format || 'raw',
+    };
+    if (maxBitRate !== null && maxBitRate !== undefined && Number(maxBitRate) > 0) {
+      params.maxBitRate = Math.round(Number(maxBitRate));
+    }
+    return this.buildUrl('stream', params, { includeJson: false });
   }
 
   getCoverArtUrl(coverArtId, size = 300) {

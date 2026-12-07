@@ -1932,6 +1932,11 @@ body.is-q-dragging * {
   border-color: var(--pink);
 }
 
+.dsp-select:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .dsp-ctrl-row {
   display: flex;
   align-items: center;
@@ -2034,6 +2039,60 @@ body.is-q-dragging * {
 
 .eq-rack.eq-disabled {
   opacity: 0.45;
+}
+
+/* Stream & Transcoding Section (separate from DSP effects inside [ eq ]) */
+.transcode-section {
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid var(--border);
+}
+
+.transcode-topbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+  text-transform: lowercase;
+}
+
+.transcode-sep-note {
+  font-size: 11px;
+  color: var(--fg-dim);
+  text-transform: lowercase;
+}
+
+.transcode-box {
+  border-left: 2px solid var(--cyan);
+}
+
+.transcode-row {
+  margin-top: 0;
+  gap: 10px;
+}
+
+.transcode-row .dsp-ctrl-label {
+  min-width: auto;
+}
+
+.transcode-check {
+  margin-left: 4px;
+}
+
+.dsp-check:has(input:disabled) {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.transcode-br-label.is-disabled,
+.transcode-fb-label.is-disabled {
+  color: var(--fg-dim);
+}
+
+.dsp-status-pill.is-fallback {
+  border-color: var(--amber);
+  color: var(--amber);
 }
 
 /* ==========================================================================
