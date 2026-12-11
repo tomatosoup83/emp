@@ -5,6 +5,7 @@
   "description": "emp — lightweight OpenSubsonic / Navidrome desktop music player",
   "scripts": {
     "stage": "node scripts/stage-dist.mjs",
+    "verify:scale": "node scripts/verify-scale.mjs",
     "dev": "tauri dev",
     "build": "tauri build"
   },

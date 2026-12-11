@@ -387,3 +387,93 @@ Before finishing any UI implementation, verify every item:
 - [ ] Active/selected states use `--pink` + `--bg-pink-tint` + `inset` 2px/3px accent bars; links and section headers use `--violet`; technical metadata/badges use `--cyan`.
 - [ ] Scrollable panes have independent scroll containers with custom flat `9px` scrollbars.
 - [ ] Numeric readouts and columns use `font-variant-numeric: tabular-nums`.
+- [ ] Every length is written in `rem` (TV mode is a pure scale of the same sheet); structural borders use `var(--hairline)`, never a literal `1px`.
+- [ ] If the interface runs on a TV, §8 is satisfied (focus ring, D-pad paths, safe area, scale).
+
+---
+
+## 8. 10-Foot / TV Mode (`html.tv`)
+
+The desktop layout is the source of truth. 10-foot mode is a **presentation layer on the same DOM and the same component recipes**: it scales the shell up, widens the safe area, and makes every control reachable with a D-pad remote. It never forks markup and never introduces a second navigation paradigm.
+
+### 8.1 Activation
+
+Priority order:
+1. `?tv=1` / `?tv=0` query parameter — explicit override, wins over everything.
+2. `localStorage.emp_ui_mode_v1` (`"tv"` | `"desktop"`), written by `[ cfg ] → ui`.
+3. Auto-detect: TV user agent (`Tizen`, `Web0S`, `webOS`, `Android TV`, `BRAVIA`, `AFT*`, `HbbTV`, `Roku`, `VIDAA`, `Hisense`, `AppleTV`) or a coarse pointer on a ≥1280×700 viewport.
+4. Otherwise desktop.
+
+The class **and** the scale are applied by a small inline script in `<head>` before the stylesheet loads, so a TV never paints the desktop layout first. `html.tv` coexists with `html.dark` / `html.light` and must never replace them.
+
+### 8.2 Scaling model
+
+- Every length in `hotwire.css` is in `rem` and the root font-size is the single knob:
+  `html { font-size: calc(13px * var(--ui-scale, 1)) }`.
+- Desktop: `--ui-scale: 1`. TV `auto`: `1.6 × innerWidth / 1920`, clamped to `1 – 2.4`, with a floor that keeps the effective layout width ≥1000px (some TVs report a tiny CSS viewport at dpr 2).
+- Users can pin `125 / 150 / 160 / 175 / 200%` in `[ cfg ] → scale` (`localStorage.emp_ui_scale_v1`).
+- **Never** implement TV scaling with `transform: scale()` or `zoom` — text and hairlines must stay pixel-crisp and `position: fixed` must keep working.
+
+### 8.3 Tokens
+
+```css
+:root { --ui-scale: 1; --hairline: 1px; }
+
+html.tv {
+  --hairline: 2px;
+  --safe-x: 2.15385rem; /* 28px at the 13px base */
+  --safe-y: 1.07692rem; /* 14px at the 13px base */
+}
+```
+
+- **Hairlines:** `--hairline` is `1px` on desktop and `2px` on TV (a 1px line is invisible from 3m). Use `var(--hairline)` for structural borders and `calc(var(--hairline) * 2)` for accent borders.
+- **Safe area:** `html.tv .app-view` pads with `--safe-x` / `--safe-y` so overscan cropping never eats UI.
+- **Contrast:** TV mode lifts `--fg-muted` and `--fg-dim` one step for distance legibility. Hue stays inside the midnight-violet family; nothing else about the palette changes.
+
+### 8.4 Density at 1.6× (1080p reference)
+
+| Element | Desktop | TV |
+| :--- | :--- | :--- |
+| base text | `13px` | `20.8px` |
+| list row height | ~`26px` | ~`42px` |
+| control height | `22–30px` | `35–48px` |
+| album art | `72px` | `115px` |
+| effective layout width | `1920` | `1200` |
+
+When the effective width is below `1500px`, TV mode renders **without** the optional metadata columns (`.hide-sm`: track format/kbps/size, and the `t` type column on artists/albums). Title + artist + duration is what reads from a couch; the rest lives one OK-press away on the album screen.
+
+### 8.5 Focus & remote
+
+- Focus ring is **inset** so scroll containers never clip it:
+  `html.tv :focus { outline: 0.15385rem solid var(--pink); outline-offset: -0.15385rem; }`
+- Auto rows and tree rows highlight the whole line via `:focus-within` plus the standard `3px` pink inset bar; the inner link/button does not double-ring.
+- Focus lands on real buttons (`.row-link`, `.row-q-btn`, `.tree-exp`); TV tree rows additionally get `tabindex="0"`.
+- Pointer-only affordances are not allowed: anything a mouse can do must have a D-pad path (queue reorder already ships `↑` / `↓` buttons).
+- Key map:
+  | Input | Action |
+  | :--- | :--- |
+  | ◀ ▶ ▲ ▼ | spatial focus move (geometry, nearest candidate in that direction) |
+  | OK / Enter / Space | activate focused control |
+  | Back (`Esc`, `Backspace`, keyCode `461` webOS, `10009` Tizen) | close lightbox → close drawer → up one level |
+  | Media `179/415/10252` | play / pause |
+  | Media `176/417`, `177/412` | next, previous |
+  | Media `178/413` | stop |
+- `<select>` cycles options with ◀ ▶ **and** OK (native popups are not reliable on TV browsers); range inputs keep ◀ ▶ for the value and use ▼ ▲ to leave the control.
+- Back must always unwind in the same order so the remote never dead-ends.
+
+### 8.6 Rules for new components
+
+- Write every length in `rem`. `node scripts/verify-scale.mjs` fails the build on stray `px`.
+- Borders: `var(--hairline)`; accent borders `calc(var(--hairline) * 2)`.
+- Any new scroll container needs `overflow: auto|scroll` on the scrolling ancestor — `js/spatial.js` relies on it to keep the focused element visible under sticky headers.
+- Any new interactive element must be a native `<button>` (or expose `click()`), because OK dispatches a click.
+- Tooltips (`title=`) are decorative only at 10 feet: labels and hints must carry the meaning.
+- Re-renders that replace focused nodes must restore focus by a stable id (see `#tvSnapshotFocus` / `#tvRestoreFocus` in `js/ui.js`).
+
+### 8.7 Verification
+
+- [ ] `node scripts/verify-scale.mjs` passes (no raw `px` outside the token block).
+- [ ] 1920×1080 @ dpr 1 and 3840×2160 @ dpr 2: player bar never clipped, track table never scrolls horizontally, focus ring always visible.
+- [ ] Keyboard-only pass on desktop emulation: toolbar → path → tree → table → player; open/close each drawer; lightbox; one level up and back down; queue reorder; login form.
+- [ ] Mode switch at runtime (`[ cfg ] → ui`) keeps the current route and restores focus without a reload.
+- [ ] Desktop at `--ui-scale: 1` remains pixel-identical to the pre-rem baseline.

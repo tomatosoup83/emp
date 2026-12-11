@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "Shell(node --check js/scrobbler.js)",
+      "Shell(node --check js/api.js)",
+      "Shell(node --check js/ui.js)",
+      "Shell(node --check js/main.js)"
+    ],
+    "deny": [],
+    "defaultMode": "default"
+  }
+}

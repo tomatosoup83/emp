@@ -1,6 +1,36 @@
 import { EQ_BANDS } from './dsp.js';
+import { SpatialNav } from './spatial.js';
 
 const THEME_STORAGE_KEY = 'emp_theme_v1';
+const UI_MODE_STORAGE_KEY = 'emp_ui_mode_v1';
+const UI_SCALE_STORAGE_KEY = 'emp_ui_scale_v1';
+
+const DESKTOP_HINT = 'space: play · q: queue · s: shf · r: rpt · e: eq · /: find';
+const TV_HINT = '◀▶▲▼: move · ok: select · back: previous · ⏯: play';
+
+// Remote / multimedia keys. Values are the legacy keyCodes TV browsers emit.
+const MEDIA_KEYS = {
+  179: 'playpause',
+  415: 'playpause',
+  10252: 'playpause',
+  178: 'stop',
+  413: 'stop',
+  176: 'next',
+  417: 'next',
+  177: 'prev',
+  412: 'prev',
+};
+
+const MEDIA_KEY_NAMES = {
+  MediaPlayPause: 'playpause',
+  MediaPlay: 'playpause',
+  MediaPause: 'playpause',
+  MediaStop: 'stop',
+  MediaTrackNext: 'next',
+  MediaFastForward: 'next',
+  MediaTrackPrevious: 'prev',
+  MediaRewind: 'prev',
+};
 
 function formatDuration(totalSeconds) {
   const sec = Math.max(0, Math.floor(Number(totalSeconds) || 0));
@@ -124,9 +154,10 @@ function areArtSignaturesEqual(a, b) {
  * methods and EventTarget events.
  */
 export class CopypartyUI {
-  constructor(api, audio) {
+  constructor(api, audio, scrobbler = null) {
     this.api = api;
     this.audio = audio;
+    this.scrobbler = scrobbler;
 
     this.state = {
       level: 'root', // 'root' | 'artist' | 'album'
@@ -163,11 +194,21 @@ export class CopypartyUI {
     this._albumDiscArtCache = new Map();
     this._discArtGen = 0;
 
+    // 10-foot (tv) presentation state; resolves before first paint via the
+    // inline boot script in index.html, then kept in sync here.
+    this.uiMode = 'desktop';
+    this.uiScale = 1;
+    this._uiScalePref = 'auto';
+    this._tvNav = null;
+    this._drawerOpener = null;
+    this._resizeTimer = null;
+
     this.dom = this.#queryDom();
     this.#buildEqRack();
     this.#buildTranscodeSelectors();
     this.#initTheme();
     this.#initVuCanvas();
+    this.#initUiMode();
     this.#bindDomEvents();
     this.#bindEngineEvents();
   }
@@ -197,6 +238,8 @@ export class CopypartyUI {
       opaQ: $('opa-q'),
       opaAuc: $('opa-auc'),
       opaCfg: $('opa-cfg'),
+      ops: $('ops'),
+      opsHint: $('ops-hint'),
       opDrawer: $('op-drawer'),
       panelSrch: $('panel-srch'),
       panelQ: $('panel-q'),
@@ -260,8 +303,11 @@ export class CopypartyUI {
       filterCount: $('filter-count'),
 
       themeSelect: $('theme-select'),
+      uiModeSelect: $('ui-mode-select'),
+      uiScaleSelect: $('ui-scale-select'),
       cfgServer: $('cfg-server'),
       cfgEngine: $('cfg-engine'),
+      cfgScrobble: $('cfg-scrobble'),
       cfgClearCache: $('cfg-clear-cache'),
       cfgSwitchServer: $('cfg-switch-server'),
 
@@ -367,6 +413,303 @@ export class CopypartyUI {
     }
   }
 
+  // =========================================================================
+  // PRESENTATION MODE: DESKTOP vs 10-FOOT (TV)
+  // =========================================================================
+
+  #normalizeScalePref(value) {
+    const allowed = ['auto', '1.25', '1.5', '1.6', '1.75', '2'];
+    const raw = String(value ?? 'auto');
+    return allowed.includes(raw) ? raw : 'auto';
+  }
+
+  #initUiMode() {
+    const root = document.documentElement;
+    this.uiMode = root.classList.contains('tv') ? 'tv' : 'desktop';
+    let pref = 'auto';
+    try {
+      pref = localStorage.getItem(UI_SCALE_STORAGE_KEY) || 'auto';
+    } catch {
+      // ignore storage failures (private mode / tv browsers)
+    }
+    this._uiScalePref = this.#normalizeScalePref(pref);
+    if (this.dom.uiModeSelect) this.dom.uiModeSelect.value = this.uiMode;
+    if (this.dom.uiScaleSelect) this.dom.uiScaleSelect.value = this._uiScalePref;
+    this.#applyUiMode(this.uiMode, { persist: false, focus: false, render: false });
+  }
+
+  #applyUiMode(mode, { persist = true, focus = true, render = true } = {}) {
+    const next = mode === 'tv' ? 'tv' : 'desktop';
+    const changed = next !== this.uiMode;
+    this.uiMode = next;
+    document.documentElement.classList.toggle('tv', next === 'tv');
+    if (persist) {
+      try {
+        localStorage.setItem(UI_MODE_STORAGE_KEY, next);
+      } catch {
+        // ignore
+      }
+    }
+    if (this.dom.uiModeSelect) this.dom.uiModeSelect.value = next;
+
+    // Cover art opens the lightbox with a pointer; give the remote the same.
+    for (const node of [this.dom.albumCover, this.dom.npCover]) {
+      if (node) node.tabIndex = next === 'tv' ? 0 : -1;
+    }
+
+    this.#applyUiScale();
+
+    if (next === 'tv') {
+      if (!this._tvNav) this._tvNav = this.#createSpatialNav();
+      if (this.dom.opsHint) this.dom.opsHint.textContent = TV_HINT;
+    } else {
+      this._tvNav = null;
+      if (this.dom.opsHint) this.dom.opsHint.textContent = DESKTOP_HINT;
+      const active = document.activeElement;
+      if (active && active !== document.body && typeof active.blur === 'function') active.blur();
+    }
+
+    if (render && this.state.artists.length > 0) {
+      this.#renderTree();
+      this.#renderCurrentTable();
+    }
+    this.#initVuCanvas();
+    if (focus && next === 'tv') this.#tvFocusTable();
+    if (changed && persist) {
+      this.#showToast(next === 'tv' ? 'ui: 10-foot mode on' : 'ui: desktop mode on', 'info');
+    }
+  }
+
+  #applyUiScale() {
+    let scale = 1;
+    if (this.uiMode === 'tv') {
+      const pref = parseFloat(this._uiScalePref);
+      // 1.6x at 1080p, then proportional to the reported viewport so 4K panels
+      // do not end up showing 1080p-sized text in the corner.
+      scale = Number.isFinite(pref) && pref > 0 ? pref : (1.6 * window.innerWidth) / 1920;
+      scale = Math.min(2.4, Math.max(1, scale));
+      // Some TVs report a tiny CSS viewport with a 2x device pixel ratio.
+      if (window.innerWidth / scale < 1000) {
+        scale = Math.min(2.4, window.innerWidth / 1000);
+      }
+    }
+    this.uiScale = Math.round(scale * 1000) / 1000;
+    document.documentElement.style.setProperty('--ui-scale', String(this.uiScale));
+    return this.uiScale;
+  }
+
+  #createSpatialNav() {
+    return new SpatialNav({
+      root: document.body,
+      onActivate: (node) => this.#tvActivate(node),
+      onBack: () => this.#tvBack(),
+    });
+  }
+
+  #tvActivate(node) {
+    if (!node) return false;
+    const tag = node.tagName;
+
+    // Native selects have no usable remote affordance: OK cycles the value.
+    if (tag === 'SELECT') {
+      const count = node.options.length;
+      if (count > 0) {
+        node.selectedIndex = (node.selectedIndex + 1) % count;
+        node.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      return true;
+    }
+
+    if (tag === 'INPUT') {
+      // Checkboxes toggle; text fields hand over to the TV on-screen keyboard.
+      if (node.type === 'checkbox' || node.type === 'radio') {
+        node.click();
+        return true;
+      }
+      return false;
+    }
+
+    // Rulers (volume / seek) act on arrow keys; OK gets a media affordance.
+    if (node.getAttribute && node.getAttribute('role') === 'slider') {
+      if (node === this.dom.pvol) {
+        this.audio.toggleMute();
+        return true;
+      }
+      if (node === this.dom.pbar) {
+        this.audio.togglePlay();
+        return true;
+      }
+      return false;
+    }
+
+    if (typeof node.click === 'function') {
+      node.click();
+      return true;
+    }
+    return false;
+  }
+
+  #tvBack() {
+    if (!this.dom.lightbox.classList.contains('hidden')) {
+      this.#closeLightbox();
+      return true;
+    }
+    if (this.state.activeDrawer) {
+      const opener = this._drawerOpener;
+      this.#setDrawer(null);
+      if (opener && opener.isConnected) opener.focus();
+      return true;
+    }
+    if (this.state.level !== 'root') {
+      this.#navigateUp();
+      return true;
+    }
+    return false;
+  }
+
+  #tvMedia(action) {
+    switch (action) {
+      case 'playpause':
+        this.audio.togglePlay();
+        return true;
+      case 'stop':
+        this.audio.pause();
+        return true;
+      case 'next':
+        this.audio.next();
+        return true;
+      case 'prev':
+        this.audio.prev();
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  #tvFocusTable() {
+    if (this.uiMode !== 'tv' || !this._tvNav) return;
+    if (this.state.activeDrawer) return;
+    if (this.dom.loginView && !this.dom.loginView.classList.contains('hidden')) {
+      this._tvNav.focus(this.dom.loginServer);
+      return;
+    }
+    const btn = this.dom.filesBody && this.dom.filesBody.querySelector('.row-link');
+    if (btn) {
+      this._tvNav.focus(btn);
+      return;
+    }
+    if (this.state.level === 'album') {
+      this._tvNav.focus(this.dom.btnPlayAlbum);
+      return;
+    }
+    this._tvNav.refresh();
+    this._tvNav.focusFirst(this.dom.filesWrap);
+  }
+
+  /** Remember which row had focus so re-renders can restore it. */
+  #tvSnapshotFocus(zone) {
+    if (this.uiMode !== 'tv') return null;
+    const active = document.activeElement;
+    if (!active || active === document.body) return null;
+
+    if (zone === 'files') {
+      const row = active.closest('#files-body tr');
+      if (!row) return null;
+      return {
+        zone,
+        songId: row.dataset.songId || null,
+        artistId: row.dataset.artistId || null,
+        albumId: row.dataset.albumId || null,
+        cell: active.classList.contains('row-q-btn') ? 'q' : 'link',
+      };
+    }
+
+    if (zone === 'tree') {
+      const row = active.closest('.tree-row, .tree-album-row');
+      if (!row) return null;
+      return {
+        zone,
+        artistId: row.dataset.artistId || null,
+        albumId: row.dataset.albumId || null,
+        exp: Boolean(active.closest('.tree-exp')),
+      };
+    }
+
+    if (zone === 'queue') {
+      const row = active.closest('#q-body tr');
+      if (!row) return null;
+      return { zone, qIdx: row.dataset.qIdx || null };
+    }
+
+    return null;
+  }
+
+  #tvRestoreFocus(snap) {
+    if (!snap || this.uiMode !== 'tv' || !this._tvNav) return false;
+    let target = null;
+
+    if (snap.zone === 'files') {
+      for (const tr of this.dom.filesBody.querySelectorAll('tr')) {
+        const match = snap.songId
+          ? tr.dataset.songId === snap.songId
+          : snap.albumId
+            ? tr.dataset.albumId === snap.albumId
+            : snap.artistId
+              ? tr.dataset.artistId === snap.artistId
+              : false;
+        if (!match) continue;
+        target = snap.cell === 'q' ? tr.querySelector('.row-q-btn') : tr.querySelector('.row-link');
+        if (target) break;
+      }
+    } else if (snap.zone === 'tree') {
+      const selector = snap.albumId
+        ? `.tree-album-row[data-album-id="${CSS.escape(snap.albumId)}"]`
+        : snap.artistId
+          ? `.tree-row[data-artist-id="${CSS.escape(snap.artistId)}"]`
+          : null;
+      if (selector) {
+        const row = this.dom.treeList.querySelector(selector);
+        if (row) target = snap.exp ? row.querySelector('.tree-exp') : row;
+      }
+    } else if (snap.zone === 'queue' && snap.qIdx != null) {
+      target = this.dom.qBody.querySelector(`tr[data-q-idx="${CSS.escape(snap.qIdx)}"]`);
+    }
+
+    return target ? this._tvNav.focus(target) : false;
+  }
+
+  /** TV panels have room for the extra metadata columns only when the
+   *  effective (pre-scale) width is wide enough. */
+  #optionalCols() {
+    if (this.uiMode !== 'tv') return true;
+    return window.innerWidth / (this.uiScale || 1) >= 1500;
+  }
+
+  #closeLightbox() {
+    if (this.dom.lightbox.classList.contains('hidden')) return;
+    this.dom.lightbox.classList.add('hidden');
+    if (this.uiMode === 'tv' && this._tvNav) {
+      this._tvNav.setScope(null);
+      this.#tvFocusTable();
+    }
+  }
+
+  #onViewportChange() {
+    const beforeScale = this.uiScale;
+    const widthChanged = Math.abs((this._lastWidth || window.innerWidth) - window.innerWidth) > 2;
+    this._lastWidth = window.innerWidth;
+    if (this.uiMode === 'tv') this.#applyUiScale();
+    if (
+      this.uiMode === 'tv' &&
+      (widthChanged || Math.abs(beforeScale - this.uiScale) > 0.001)
+    ) {
+      // Column count depends on the effective width, so re-render the list.
+      this.#renderCurrentTable();
+    }
+    this.#initVuCanvas();
+    if (this._tvNav) this._tvNav.refresh();
+  }
+
   async init() {
     this.#applyDesktopLoginUI();
     this.#updateVolumeUI(this.audio.volume, this.audio.muted);
@@ -421,6 +764,7 @@ export class CopypartyUI {
   async #enterApp() {
     this.dom.loginView.classList.add('hidden');
     this.dom.appView.classList.remove('hidden');
+    this.#initVuCanvas();
     this.dom.accUser.textContent = this.api.session.username;
     this.dom.cfgServer.textContent = this.api.session.baseUrl || '(same-origin /rest/*)';
     this.#updateTopStrip();
@@ -474,6 +818,13 @@ export class CopypartyUI {
         : `format=${fmtDesc(tcState.formatSpec)}`;
     this.dom.cfgEngine.textContent = `${modeLabel} (${engineFormatDesc}, sample-accurate gapless)`;
     this.dom.opaAuc.classList.toggle('has-dsp', dspState.summaryTags.length > 0);
+  }
+
+  #syncScrobbleUI() {
+    if (!this.scrobbler || !this.dom.cfgScrobble) return;
+    const on = this.scrobbler.isEnabled();
+    this.dom.cfgScrobble.textContent = `scrobble: ${on ? 'on' : 'off'}`;
+    this.dom.cfgScrobble.classList.toggle('is-violet', on);
   }
 
   #bindDomEvents() {
@@ -666,6 +1017,33 @@ export class CopypartyUI {
       this.setTheme(e.target.value);
     });
 
+    // Presentation mode: desktop layout vs 10-foot smart tv layout.
+    this.dom.uiModeSelect.addEventListener('change', (e) => {
+      this.#applyUiMode(e.target.value, { persist: true, focus: true, render: true });
+    });
+
+    this.dom.uiScaleSelect.addEventListener('change', (e) => {
+      this._uiScalePref = this.#normalizeScalePref(e.target.value);
+      try {
+        localStorage.setItem(UI_SCALE_STORAGE_KEY, this._uiScalePref);
+      } catch {
+        // ignore
+      }
+      this.#applyUiScale();
+      this.#renderCurrentTable();
+      this.#initVuCanvas();
+      if (this._tvNav) this._tvNav.refresh();
+    });
+
+    // Scrobble toggle
+    if (this.scrobbler) {
+      this.dom.cfgScrobble.addEventListener('click', () => {
+        this.scrobbler.setEnabled(!this.scrobbler.isEnabled());
+        this.#syncScrobbleUI();
+      });
+      this.#syncScrobbleUI();
+    }
+
     // Tree controls
     this.dom.btnTreeToggle.addEventListener('click', () => {
       this.state.treeOpen = !this.state.treeOpen;
@@ -730,9 +1108,7 @@ export class CopypartyUI {
     });
 
     // Lightbox close
-    this.dom.lightbox.addEventListener('click', () => {
-      this.dom.lightbox.classList.add('hidden');
-    });
+    this.dom.lightbox.addEventListener('click', () => this.#closeLightbox());
 
     // Pill volume slider (pointer + keyboard + double-click mute)
     const setVolFromClientX = (clientX) => {
@@ -833,6 +1209,12 @@ export class CopypartyUI {
 
     // Keyboard shortcuts
     window.addEventListener('keydown', (e) => this.#handleKeydown(e));
+
+    // Panel / window-size changes rescale the TV UI and resize the vu bitmap.
+    window.addEventListener('resize', () => {
+      clearTimeout(this._resizeTimer);
+      this._resizeTimer = setTimeout(() => this.#onViewportChange(), 150);
+    });
   }
 
   #bindEngineEvents() {
@@ -904,6 +1286,34 @@ export class CopypartyUI {
   }
 
   #handleKeydown(e) {
+    // Remote / multimedia transport keys work in both modes.
+    const media = MEDIA_KEYS[e.keyCode] || MEDIA_KEY_NAMES[e.key];
+    if (media) {
+      e.preventDefault();
+      this.#tvMedia(media);
+      return;
+    }
+
+    // 10-foot mode: the D-pad drives focus, not playback seeking.
+    if (this.uiMode === 'tv' && this._tvNav) {
+      // First arrow press after a re-render / remote idle re-enters the list.
+      if (
+        document.activeElement === document.body &&
+        !this.state.activeDrawer &&
+        typeof e.key === 'string' &&
+        e.key.startsWith('Arrow')
+      ) {
+        e.preventDefault();
+        this.#tvFocusTable();
+        return;
+      }
+      if (this._tvNav.handleKey(e)) {
+        e.preventDefault();
+        return;
+      }
+      if (typeof e.key === 'string' && e.key.startsWith('Arrow')) return;
+    }
+
     if (!this.api.isAuthenticated()) return;
 
     if (e.key === 'Escape') {
@@ -912,7 +1322,7 @@ export class CopypartyUI {
         return;
       }
       if (!this.dom.lightbox.classList.contains('hidden')) {
-        this.dom.lightbox.classList.add('hidden');
+        this.#closeLightbox();
         return;
       }
       if (this.state.activeDrawer) {
@@ -1062,6 +1472,11 @@ export class CopypartyUI {
   }
 
   #setDrawer(name) {
+    const nav = this.uiMode === 'tv' ? this._tvNav : null;
+    if (nav && name) {
+      this._drawerOpener = document.activeElement;
+    }
+
     this.state.activeDrawer = name;
     this.dom.opaSrch.classList.toggle('active', name === 'srch');
     this.dom.opaQ.classList.toggle('active', name === 'q');
@@ -1074,6 +1489,10 @@ export class CopypartyUI {
       this.dom.panelQ.classList.add('hidden');
       this.dom.panelAuc.classList.add('hidden');
       this.dom.panelCfg.classList.add('hidden');
+      if (nav) {
+        nav.setScope(null);
+        nav.refresh();
+      }
       return;
     }
 
@@ -1082,6 +1501,23 @@ export class CopypartyUI {
     this.dom.panelQ.classList.toggle('hidden', name !== 'q');
     this.dom.panelAuc.classList.toggle('hidden', name !== 'auc');
     this.dom.panelCfg.classList.toggle('hidden', name !== 'cfg');
+
+    if (nav) {
+      // Keep the toolbar reachable so Up/back can return to the tabs.
+      nav.setScope([this.dom.ops, this.dom.opDrawer]);
+      nav.refresh();
+      const panel = this.dom.opDrawer.querySelector('.drawer-panel:not(.hidden)');
+      const first =
+        panel &&
+        panel.querySelector(
+          'input:not([type="hidden"]), select, button:not(:disabled), [role="slider"]'
+        );
+      if (first && first.isConnected) nav.focus(first);
+      // Rows rendered by the panel's change handlers join the scope next frame.
+      requestAnimationFrame(() => {
+        if (this.state.activeDrawer === name) nav.refresh();
+      });
+    }
   }
 
   // =========================================================================
@@ -1089,6 +1525,7 @@ export class CopypartyUI {
   // =========================================================================
 
   #syncQueueUI() {
+    const snap = this.#tvSnapshotFocus('queue');
     const qst = this.audio.getQueueState();
     const { queue, currentIndex, repeatMode, shuffleEnabled, nextIndex } = qst;
     const count = queue.length;
@@ -1127,6 +1564,7 @@ export class CopypartyUI {
 
     if (!hasItems) {
       this.dom.qBody.textContent = '';
+      if (this._tvNav) this._tvNav.refresh();
       return;
     }
 
@@ -1206,6 +1644,8 @@ export class CopypartyUI {
     });
 
     tbody.appendChild(frag);
+    this.#tvRestoreFocus(snap);
+    if (this._tvNav) this._tvNav.refresh();
   }
 
   #bindQueueDragEvents() {
@@ -1821,6 +2261,13 @@ export class CopypartyUI {
   #applyTreeVisibility() {
     this.dom.tree.classList.toggle('hidden', !this.state.treeOpen);
     this.dom.btnTreeToggle.classList.toggle('active', this.state.treeOpen);
+    if (this.uiMode === 'tv' && this._tvNav) {
+      this._tvNav.refresh();
+      const active = document.activeElement;
+      if (!this.state.treeOpen && active && this.dom.tree.contains(active)) {
+        this.#tvFocusTable();
+      }
+    }
   }
 
   #togglePlayerBar() {
@@ -1828,11 +2275,22 @@ export class CopypartyUI {
     this.dom.widget.classList.toggle('collapsed', this.state.playerCollapsed);
     this.dom.appView.classList.toggle('player-collapsed', this.state.playerCollapsed);
     this.dom.btnPlayerExpand.classList.toggle('hidden', !this.state.playerCollapsed);
+    if (this.uiMode === 'tv' && this._tvNav) {
+      this._tvNav.refresh();
+      const active = document.activeElement;
+      if (this.state.playerCollapsed && active && this.dom.widget.contains(active)) {
+        this.#tvFocusTable();
+      }
+    }
   }
 
   #openLightbox(src) {
     this.dom.lightboxImg.src = src;
     this.dom.lightbox.classList.remove('hidden');
+    if (this.uiMode === 'tv' && this._tvNav) {
+      this._tvNav.setScope([this.dom.lightbox]);
+      this._tvNav.focus(this.dom.lightbox);
+    }
   }
 
   #showToast(message, kind = 'error') {
@@ -1976,6 +2434,7 @@ export class CopypartyUI {
       this.#renderTree();
       this.#renderCurrentTable();
       document.title = '/ // emp';
+      this.#tvFocusTable();
       return;
     }
 
@@ -1993,6 +2452,7 @@ export class CopypartyUI {
         this.#renderTree();
         this.#renderCurrentTable();
         document.title = `${this.state.currentArtist.name}/ // emp`;
+        this.#tvFocusTable();
       } catch (err) {
         if (gen !== this._routeGen) return;
         this.#setBrowserStatus(err.message || 'Could not load artist.', true);
@@ -2021,6 +2481,7 @@ export class CopypartyUI {
         this.#renderTree();
         this.#renderCurrentTable();
         document.title = `${album.name} — ${album.artist} // emp`;
+        this.#tvFocusTable();
       } catch (err) {
         if (gen !== this._routeGen) return;
         this.#setBrowserStatus(err.message || 'Could not load album.', true);
@@ -2063,6 +2524,7 @@ export class CopypartyUI {
   }
 
   #renderTree() {
+    const snap = this.#tvSnapshotFocus('tree');
     const list = this.dom.treeList;
     list.textContent = '';
 
@@ -2089,6 +2551,7 @@ export class CopypartyUI {
 
       const row = el('div', `tree-row${isActiveArtist ? ' active' : ''}`);
       row.dataset.artistId = artist.id;
+      if (this.uiMode === 'tv') row.tabIndex = 0;
 
       const expBtn = el('button', 'tree-exp', expanded ? '−' : '+');
       expBtn.type = 'button';
@@ -2126,6 +2589,7 @@ export class CopypartyUI {
                 this.state.level === 'album' && this.state.albumId === alb.id;
               const albRow = el('div', `tree-album-row${isActiveAlbum ? ' active' : ''}`);
               albRow.dataset.albumId = alb.id;
+              if (this.uiMode === 'tv') albRow.tabIndex = 0;
 
               const bullet = el('span', 'tree-bullet', '├');
               const albLink = el('span', 'tree-link', `${alb.name}/`);
@@ -2152,6 +2616,8 @@ export class CopypartyUI {
     }
 
     list.appendChild(frag);
+    this.#tvRestoreFocus(snap);
+    if (this._tvNav) this._tvNav.refresh();
   }
 
   async #toggleTreeArtist(artistId) {
@@ -2433,6 +2899,7 @@ export class CopypartyUI {
   }
 
   #renderCurrentTable() {
+    const snap = this.#tvSnapshotFocus('files');
     if (this.state.level === 'root') {
       this.#renderArtistsTable();
     } else if (this.state.level === 'artist') {
@@ -2440,6 +2907,8 @@ export class CopypartyUI {
     } else if (this.state.level === 'album') {
       this.#renderTracksTable();
     }
+    this.#tvRestoreFocus(snap);
+    if (this._tvNav) this._tvNav.refresh();
   }
 
   #renderTableHeader(level, columns) {
@@ -2464,6 +2933,11 @@ export class CopypartyUI {
           }
           this.#renderCurrentTable();
         });
+        // Sorting is otherwise pointer-only; give the D-pad a way in.
+        if (this.uiMode === 'tv') {
+          th.tabIndex = 0;
+          th.title = `sort by ${col.label}`;
+        }
       }
       tr.appendChild(th);
     }
@@ -2471,12 +2945,13 @@ export class CopypartyUI {
   }
 
   #renderArtistsTable() {
+    const showType = this.#optionalCols();
     const cols = [
       { label: 'c', className: 'cell-c' },
       { label: 'artist', sortKey: 'name' },
       { label: 'albums', sortKey: 'albumCount', className: 'num' },
-      { label: 't', className: 'hide-sm' },
     ];
+    if (showType) cols.push({ label: 't', className: 'hide-sm' });
     this.#renderTableHeader('root', cols);
 
     const q = this.state.filter;
@@ -2498,6 +2973,7 @@ export class CopypartyUI {
 
     for (const artist of items) {
       const tr = el('tr');
+      tr.dataset.artistId = artist.id;
 
       const tdC = el('td', 'cell-c cell-dir', 'dir');
       const tdName = el('td', 'cell-name');
@@ -2507,9 +2983,9 @@ export class CopypartyUI {
       tdName.appendChild(btn);
 
       const tdAlbums = el('td', 'cell-num cell-pink', String(artist.albumCount));
-      const tdType = el('td', 'cell-muted hide-sm', 'artist');
 
-      tr.append(tdC, tdName, tdAlbums, tdType);
+      tr.append(tdC, tdName, tdAlbums);
+      if (showType) tr.appendChild(el('td', 'cell-muted hide-sm', 'artist'));
       frag.appendChild(tr);
     }
 
@@ -2521,14 +2997,15 @@ export class CopypartyUI {
     const artist = this.state.currentArtist;
     if (!artist) return;
 
+    const showType = this.#optionalCols();
     const cols = [
       { label: 'c', className: 'cell-c' },
       { label: 'album', sortKey: 'name' },
       { label: 'year', sortKey: 'year', className: 'num' },
       { label: 'tracks', sortKey: 'songCount', className: 'num' },
       { label: 'dur', sortKey: 'duration', className: 'num' },
-      { label: 't', className: 'hide-sm' },
     ];
+    if (showType) cols.push({ label: 't', className: 'hide-sm' });
     this.#renderTableHeader('artist', cols);
 
     const q = this.state.filter;
@@ -2556,6 +3033,7 @@ export class CopypartyUI {
 
     for (const alb of items) {
       const tr = el('tr');
+      tr.dataset.albumId = alb.id;
 
       const tdC = el('td', 'cell-c cell-dir', 'dir');
       const tdName = el('td', 'cell-name');
@@ -2576,9 +3054,9 @@ export class CopypartyUI {
       const tdYear = el('td', 'cell-num cell-cyan', alb.year ? String(alb.year) : '—');
       const tdTracks = el('td', 'cell-num cell-pink', String(alb.songCount));
       const tdDur = el('td', 'cell-num', formatDuration(alb.duration));
-      const tdType = el('td', 'cell-muted hide-sm', 'album');
 
-      tr.append(tdC, tdName, tdYear, tdTracks, tdDur, tdType);
+      tr.append(tdC, tdName, tdYear, tdTracks, tdDur);
+      if (showType) tr.appendChild(el('td', 'cell-muted hide-sm', 'album'));
       frag.appendChild(tr);
     }
 
@@ -2591,16 +3069,21 @@ export class CopypartyUI {
     const album = this.state.currentAlbum;
     if (!album) return;
 
+    const showExtra = this.#optionalCols();
     const cols = [
       { label: 'c', className: 'cell-c' },
       { label: 'q', className: 'cell-q-act' },
       { label: '#', sortKey: 'track', className: 'num' },
       { label: 'title', sortKey: 'title' },
       { label: 'dur', sortKey: 'duration', className: 'num' },
-      { label: 'fmt', sortKey: 'suffix', className: 'hide-sm' },
-      { label: 'kbps', sortKey: 'bitRate', className: 'num hide-sm' },
-      { label: 'size', sortKey: 'size', className: 'num hide-sm' },
     ];
+    if (showExtra) {
+      cols.push(
+        { label: 'fmt', sortKey: 'suffix', className: 'hide-sm' },
+        { label: 'kbps', sortKey: 'bitRate', className: 'num hide-sm' },
+        { label: 'size', sortKey: 'size', className: 'num hide-sm' }
+      );
+    }
     this.#renderTableHeader('album', cols);
 
     const q = this.state.filter;
@@ -2690,16 +3173,19 @@ export class CopypartyUI {
       tdTitle.appendChild(titleBtn);
 
       const tdDur = el('td', 'cell-num', formatDuration(song.duration));
-      const tdFmt = el('td', 'cell-muted hide-sm');
-      tdFmt.appendChild(el('span', 'fmt-badge', song.suffix || 'raw'));
-      const tdBitrate = el(
-        'td',
-        'cell-num hide-sm',
-        song.bitRate ? `${song.bitRate}k` : '—'
-      );
-      const tdSize = el('td', 'cell-num hide-sm', formatBytes(song.size).toLowerCase());
 
-      tr.append(tdC, tdQ, tdNum, tdTitle, tdDur, tdFmt, tdBitrate, tdSize);
+      tr.append(tdC, tdQ, tdNum, tdTitle, tdDur);
+      if (showExtra) {
+        const tdFmt = el('td', 'cell-muted hide-sm');
+        tdFmt.appendChild(el('span', 'fmt-badge', song.suffix || 'raw'));
+        const tdBitrate = el(
+          'td',
+          'cell-num hide-sm',
+          song.bitRate ? `${song.bitRate}k` : '—'
+        );
+        const tdSize = el('td', 'cell-num hide-sm', formatBytes(song.size).toLowerCase());
+        tr.append(tdFmt, tdBitrate, tdSize);
+      }
       return tr;
     };
 
@@ -2907,14 +3393,19 @@ export class CopypartyUI {
     const canvas = this.dom.vuCanvas;
     if (!canvas) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const cssW = 86;
-    const cssH = 14;
-    canvas.width = cssW * dpr;
-    canvas.height = cssH * dpr;
+    // Derive the bitmap from the CSS box so the meter stays sharp when the
+    // whole UI is rescaled (10-foot mode) instead of assuming 86x14.
+    const rect = canvas.getBoundingClientRect();
+    const cssW = Math.max(40, Math.round(rect.width) || 86);
+    const cssH = Math.max(10, Math.round(rect.height) || 14);
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
     const ctx = canvas.getContext('2d');
     if (ctx) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       this._vuCtx = ctx;
+      this._vuW = cssW;
+      this._vuH = cssH;
       this.#drawVuFrame(0, 0, 0, 0, false, false);
     }
   }
@@ -2945,8 +3436,8 @@ export class CopypartyUI {
     const ctx = this._vuCtx;
     if (!ctx) return;
 
-    const w = 86;
-    const h = 14;
+    const w = this._vuW || 86;
+    const h = this._vuH || 14;
     const isLight = document.documentElement.classList.contains('light');
     const bgWell = isLight ? '#ebe6f6' : '#181226';
     const cMint = isLight ? '#1e8c5a' : '#72cea1';
@@ -2957,7 +3448,7 @@ export class CopypartyUI {
     ctx.clearRect(0, 0, w, h);
 
     const drawBar = (y, level, hold, isClip) => {
-      const barH = 5;
+      const barH = Math.max(3, Math.floor((h - 4) / 2));
       ctx.fillStyle = bgWell;
       ctx.fillRect(0, y, w, barH);
 
@@ -2978,13 +3469,14 @@ export class CopypartyUI {
       }
 
       if (hold > 0.02) {
-        const hx = Math.min(w - 2, Math.max(0, Math.round(hold * (w - 2))));
+        const holdW = Math.max(2, Math.round(w * 0.023));
+        const hx = Math.min(w - holdW, Math.max(0, Math.round(hold * (w - holdW))));
         ctx.fillStyle = isClip || hold > 0.92 ? cClip : cPink;
-        ctx.fillRect(hx, y, 2, barH);
+        ctx.fillRect(hx, y, holdW, barH);
       }
     };
 
     drawBar(1, l, holdL, clipL);
-    drawBar(8, r, holdR, clipR);
+    drawBar(1 + Math.max(3, Math.floor((h - 4) / 2)) + 2, r, holdR, clipR);
   }
 }

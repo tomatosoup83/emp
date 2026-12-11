@@ -9,21 +9,61 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black" />
   <meta name="apple-mobile-web-app-title" content="emp" />
   <title>˖˚⊹ emp</title>
-  <link rel="manifest" href="manifest.webmanifest?v=0.6.10" />
-  <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png?v=0.6.10" />
-  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png?v=0.6.10" />
+  <script>
+    /* Resolve 10-foot mode before first paint so a TV never flashes the
+       desktop scale. Mirrored (and kept authoritative for the session) by
+       CopypartyUI#initUiMode in js/ui.js. */
+    (function () {
+      try {
+        var root = document.documentElement;
+        var params = new URLSearchParams(window.location.search);
+        var forced = params.get('tv');
+        var saved = localStorage.getItem('emp_ui_mode_v1');
+        var ua = navigator.userAgent || '';
+        var tvUa = /(smart-?tv|tizen|web0s|webos|netcast|bravia|android ?tv|appletv|hbbtv|firetv|\baft[bm]\b|roku|vidaa|hisense|opera tv)/i.test(
+          ua
+        );
+        var coarse =
+          window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+        var tv =
+          forced === '1'
+            ? true
+            : forced === '0'
+              ? false
+              : saved === 'tv'
+                ? true
+                : saved === 'desktop'
+                  ? false
+                  : tvUa || (coarse && window.innerWidth >= 1280 && window.innerHeight >= 700);
+        if (!tv) return;
+        root.classList.add('tv');
+        var pref = params.get('scale') || localStorage.getItem('emp_ui_scale_v1') || 'auto';
+        var scale = pref === 'auto' ? (1.6 * window.innerWidth) / 1920 : parseFloat(pref);
+        if (!isFinite(scale) || scale <= 0) scale = 1.6;
+        scale = Math.min(2.4, Math.max(1, scale));
+        if (window.innerWidth / scale < 1000) scale = Math.min(2.4, window.innerWidth / 1000);
+        root.style.setProperty('--ui-scale', String(scale));
+      } catch (err) {
+        /* private mode / no matchMedia: stay on the desktop defaults */
+      }
+    })();
+  </script>
+  <link rel="manifest" href="manifest.webmanifest?v=0.6.12" />
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png?v=0.6.12" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png?v=0.6.12" />
   <link rel="icon" type="image/png" href="icons/empicon.png" />
-  <link rel="stylesheet" href="css/hotwire.css?v=0.6.11" />
+  <link rel="stylesheet" href="css/hotwire.css?v=0.6.12" />
   <script type="importmap">
     {
       "imports": {
-        "./js/api.js": "./js/api.js?v=0.6.11",
-        "./js/audio.js": "./js/audio.js?v=0.6.11",
-        "./js/dsp.js": "./js/dsp.js?v=0.6.11",
-        "./js/md5.js": "./js/md5.js?v=0.6.11",
-        "./js/pitch-shift.js": "./js/pitch-shift.js?v=0.6.11",
-        "./js/replaygain.js": "./js/replaygain.js?v=0.6.11",
-        "./js/ui.js": "./js/ui.js?v=0.6.11"
+        "./js/api.js": "./js/api.js?v=0.6.12",
+        "./js/audio.js": "./js/audio.js?v=0.6.12",
+        "./js/dsp.js": "./js/dsp.js?v=0.6.12",
+        "./js/md5.js": "./js/md5.js?v=0.6.12",
+        "./js/pitch-shift.js": "./js/pitch-shift.js?v=0.6.12",
+        "./js/replaygain.js": "./js/replaygain.js?v=0.6.12",
+        "./js/spatial.js": "./js/spatial.js?v=0.6.12",
+        "./js/ui.js": "./js/ui.js?v=0.6.12"
       }
     }
   </script>
@@ -345,9 +385,27 @@
           </select>
 
           <span class="drawer-sep">|</span>
+          <label for="ui-mode-select" class="drawer-label">ui:</label>
+          <select id="ui-mode-select" title="desktop layout or 10-foot smart tv layout">
+            <option value="desktop">desktop</option>
+            <option value="tv">10-foot (tv)</option>
+          </select>
+          <label for="ui-scale-select" class="drawer-label">scale:</label>
+          <select id="ui-scale-select" title="ui scale (tv mode defaults to auto from panel resolution)">
+            <option value="auto">auto</option>
+            <option value="1.25">125%</option>
+            <option value="1.5">150%</option>
+            <option value="1.6">160%</option>
+            <option value="1.75">175%</option>
+            <option value="2">200%</option>
+          </select>
+
+          <span class="drawer-sep">|</span>
           <span class="muted">server: <code id="cfg-server"></code></span>
           <span class="drawer-sep">|</span>
           <span class="muted">engine: <code id="cfg-engine">webaudio-buf (raw)</code></span>
+          <span class="drawer-sep">|</span>
+          <button id="cfg-scrobble" class="hw-btn" type="button" title="report plays to the server (scrobbling)">scrobble: on</button>
           <span class="drawer-sep">|</span>
           <button id="cfg-clear-cache" class="hw-btn" type="button">clear cache</button>
           <button id="cfg-switch-server" class="hw-btn" type="button">switch server / logout</button>
@@ -493,10 +551,10 @@
   </div>
 
   <!-- Cover art quick lightbox -->
-  <div id="lightbox" class="lightbox hidden" role="dialog" aria-label="album cover">
+  <div id="lightbox" class="lightbox hidden" role="dialog" aria-label="album cover" tabindex="0">
     <img id="lightbox-img" alt="album cover" />
   </div>
 
-  <script type="module" src="js/main.js?v=0.6.11"></script>
+  <script type="module" src="js/main.js?v=0.6.12"></script>
 </body>
 </html>

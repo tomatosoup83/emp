@@ -273,6 +273,22 @@ export class NavidromeAPI extends EventTarget {
     return this.buildUrl('getCoverArt', { id: coverArtId, size }, { includeJson: false });
   }
 
+  /**
+   * Reports playback to the server via OpenSubsonic scrobble.
+   * submission=false registers "now playing"; submission=true files a play.
+   * `time` (ms since epoch) is used by servers to timestamp submitted plays.
+   */
+  async scrobble(songId, { submission = true, time = null } = {}) {
+    const params = {
+      id: songId,
+      submission: submission ? 'true' : 'false',
+    };
+    if (time !== null && time !== undefined) {
+      params.time = Math.round(Number(time));
+    }
+    return this.request('scrobble', params);
+  }
+
   async #requestWithSession(session, endpoint, params = {}) {
     const url = this.buildUrl(endpoint, params, { includeJson: true, session });
     let response;
