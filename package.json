@@ -6,6 +6,7 @@
   "scripts": {
     "stage": "node scripts/stage-dist.mjs",
     "verify:scale": "node scripts/verify-scale.mjs",
+    "test": "node --test scripts/test-lyrics.mjs scripts/test-api-lyrics.mjs",
     "dev": "tauri dev",
     "build": "tauri build"
   },

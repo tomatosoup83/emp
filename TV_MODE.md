@@ -34,7 +34,7 @@ and moves focus into the list — no reload.
 | ⏯ / play-pause | play / pause |
 | ⏭ / next, ⏮ / previous | skip |
 | ⏹ / stop | pause |
-| `q`, `s`, `r`, `e`, `m`, `t`, `/` | same shortcuts as desktop (queue, shuffle, repeat, eq, player bar, tree, filter) |
+| `q`, `s`, `r`, `e`, `m`, `t`, `y`, `/` | same shortcuts as desktop (queue, shuffle, repeat, eq, player bar, tree, lyrics, filter) |
 
 `<select>` controls cycle with ◀ ▶ (or OK). Sliders use ◀ ▶ for their value;
 ▼ ▲ leaves the control. OK on the volume ruler mutes, OK on the seek ruler

@@ -48,22 +48,23 @@
       }
     })();
   </script>
-  <link rel="manifest" href="manifest.webmanifest?v=0.6.12" />
-  <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png?v=0.6.12" />
-  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png?v=0.6.12" />
+  <link rel="manifest" href="manifest.webmanifest?v=0.6.13" />
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png?v=0.6.13" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png?v=0.6.13" />
   <link rel="icon" type="image/png" href="icons/empicon.png" />
-  <link rel="stylesheet" href="css/hotwire.css?v=0.6.12" />
+  <link rel="stylesheet" href="css/hotwire.css?v=0.6.13" />
   <script type="importmap">
     {
       "imports": {
-        "./js/api.js": "./js/api.js?v=0.6.12",
-        "./js/audio.js": "./js/audio.js?v=0.6.12",
-        "./js/dsp.js": "./js/dsp.js?v=0.6.12",
-        "./js/md5.js": "./js/md5.js?v=0.6.12",
-        "./js/pitch-shift.js": "./js/pitch-shift.js?v=0.6.12",
-        "./js/replaygain.js": "./js/replaygain.js?v=0.6.12",
-        "./js/spatial.js": "./js/spatial.js?v=0.6.12",
-        "./js/ui.js": "./js/ui.js?v=0.6.12"
+        "./js/api.js": "./js/api.js?v=0.6.13",
+        "./js/audio.js": "./js/audio.js?v=0.6.13",
+        "./js/dsp.js": "./js/dsp.js?v=0.6.13",
+        "./js/lyrics.js": "./js/lyrics.js?v=0.6.13",
+        "./js/md5.js": "./js/md5.js?v=0.6.13",
+        "./js/pitch-shift.js": "./js/pitch-shift.js?v=0.6.13",
+        "./js/replaygain.js": "./js/replaygain.js?v=0.6.13",
+        "./js/spatial.js": "./js/spatial.js?v=0.6.13",
+        "./js/ui.js": "./js/ui.js?v=0.6.13"
       }
     }
   </script>
@@ -163,8 +164,16 @@
       <button id="opa-q" class="op-btn" type="button" title="playback queue (q)">[ q ]</button>
       <button id="opa-auc" class="op-btn" type="button" title="audio dsp, eq, reverb, replaygain, speed, pitch &amp; transcoding (e)">[ eq ]</button>
       <button id="opa-cfg" class="op-btn" type="button" title="settings &amp; theme">[ cfg ]</button>
+      <button
+        id="opa-lyr"
+        class="op-btn active"
+        type="button"
+        title="toggle lyrics (y)"
+        aria-controls="lyrics-pane"
+        aria-expanded="true"
+      >[ lyr ]</button>
       <span id="ops-spacer"></span>
-      <span id="ops-hint">space: play · q: queue · s: shf · r: rpt · e: eq · /: find</span>
+      <span id="ops-hint">space: play · q: queue · s: shf · r: rpt · e: eq · y: lyrics · /: find</span>
     </nav>
 
     <!-- Collapsible toolbar drawer -->
@@ -471,6 +480,17 @@
           </span>
         </footer>
       </section>
+
+      <aside id="lyrics-pane" class="lyrics-pane" aria-label="lyrics for the current track">
+        <div class="lyrics-toolbar">
+          <span class="lyrics-title">lyrics</span>
+          <span id="lyrics-state" class="lyrics-state hidden"></span>
+        </div>
+        <div id="lyrics-scroll" class="lyrics-scroll">
+          <div id="lyrics-lines" class="lyrics-lines hidden"></div>
+          <div id="lyrics-empty" class="lyrics-empty" role="status" aria-live="polite">play a track to load lyrics</div>
+        </div>
+      </aside>
     </main>
 
     <!-- Non-blocking toast for playback/API errors -->
@@ -555,6 +575,6 @@
     <img id="lightbox-img" alt="album cover" />
   </div>
 
-  <script type="module" src="js/main.js?v=0.6.12"></script>
+  <script type="module" src="js/main.js?v=0.6.13"></script>
 </body>
 </html>

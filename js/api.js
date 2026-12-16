@@ -1,4 +1,5 @@
 import { md5 } from './md5.js';
+import { normalizeLyricsResponse } from './lyrics.js';
 
 const STORAGE_KEY = 'emp_navidrome_auth_v1';
 const API_VERSION = '1.16.1';
@@ -83,7 +84,10 @@ export class NavidromeAPI extends EventTarget {
       artists: null,
       artistById: new Map(),
       albumById: new Map(),
+      lyricsBySongId: new Map(),
+      lyricsRequests: new Map(),
     };
+    this._cacheEpoch = 0;
   }
 
   loadSavedSession() {
@@ -116,9 +120,12 @@ export class NavidromeAPI extends EventTarget {
   }
 
   clearCache() {
+    this._cacheEpoch += 1;
     this.cache.artists = null;
     this.cache.artistById.clear();
     this.cache.albumById.clear();
+    this.cache.lyricsBySongId.clear();
+    this.cache.lyricsRequests.clear();
   }
 
   isAuthenticated() {
@@ -271,6 +278,47 @@ export class NavidromeAPI extends EventTarget {
   getCoverArtUrl(coverArtId, size = 300) {
     if (!coverArtId) return '';
     return this.buildUrl('getCoverArt', { id: coverArtId, size }, { includeJson: false });
+  }
+
+  /**
+   * Fetches structured lyrics for a song from Navidrome's OpenSubsonic
+   * getLyricsBySongId extension. Returns normalized { synced, lines } data,
+   * or null when the server has no lyrics for the track.
+   */
+  async getLyricsBySongId(songId, { forceRefresh = false } = {}) {
+    const key = String(songId ?? '').trim();
+    if (!key) return null;
+
+    if (!forceRefresh && this.cache.lyricsBySongId.has(key)) {
+      return this.cache.lyricsBySongId.get(key);
+    }
+    if (!forceRefresh && this.cache.lyricsRequests.has(key)) {
+      return this.cache.lyricsRequests.get(key);
+    }
+
+    const epoch = this._cacheEpoch;
+    const request = this.request('getLyricsBySongId', { id: key })
+      .then((body) => normalizeLyricsResponse(body))
+      .then((lyrics) => {
+        if (
+          this._cacheEpoch === epoch &&
+          this.cache.lyricsRequests.get(key) === request
+        ) {
+          this.cache.lyricsBySongId.set(key, lyrics);
+        }
+        return lyrics;
+      })
+      .finally(() => {
+        if (
+          this._cacheEpoch === epoch &&
+          this.cache.lyricsRequests.get(key) === request
+        ) {
+          this.cache.lyricsRequests.delete(key);
+        }
+      });
+
+    this.cache.lyricsRequests.set(key, request);
+    return request;
   }
 
   /**

@@ -847,7 +847,8 @@ code {
 .tree-list,
 .files-wrap,
 .op-drawer,
-.q-list-wrap {
+.q-list-wrap,
+.lyrics-scroll {
   scrollbar-width: thin;
   scrollbar-color: var(--border-hi) var(--bg-input);
 }
@@ -855,7 +856,8 @@ code {
 .tree-list::-webkit-scrollbar,
 .files-wrap::-webkit-scrollbar,
 .op-drawer::-webkit-scrollbar,
-.q-list-wrap::-webkit-scrollbar {
+.q-list-wrap::-webkit-scrollbar,
+.lyrics-scroll::-webkit-scrollbar {
   width: 0.69231rem;
   height: 0.69231rem;
 }
@@ -863,7 +865,8 @@ code {
 .tree-list::-webkit-scrollbar-track,
 .files-wrap::-webkit-scrollbar-track,
 .op-drawer::-webkit-scrollbar-track,
-.q-list-wrap::-webkit-scrollbar-track {
+.q-list-wrap::-webkit-scrollbar-track,
+.lyrics-scroll::-webkit-scrollbar-track {
   background: var(--bg-input);
   border-left: var(--hairline) solid var(--border);
 }
@@ -871,7 +874,8 @@ code {
 .tree-list::-webkit-scrollbar-thumb,
 .files-wrap::-webkit-scrollbar-thumb,
 .op-drawer::-webkit-scrollbar-thumb,
-.q-list-wrap::-webkit-scrollbar-thumb {
+.q-list-wrap::-webkit-scrollbar-thumb,
+.lyrics-scroll::-webkit-scrollbar-thumb {
   background: var(--border-hi);
   border: var(--hairline) solid var(--bg-input);
 }
@@ -879,13 +883,127 @@ code {
 .tree-list::-webkit-scrollbar-thumb:hover,
 .files-wrap::-webkit-scrollbar-thumb:hover,
 .op-drawer::-webkit-scrollbar-thumb:hover,
-.q-list-wrap::-webkit-scrollbar-thumb:hover {
+.q-list-wrap::-webkit-scrollbar-thumb:hover,
+.lyrics-scroll::-webkit-scrollbar-thumb:hover {
   background: var(--violet);
 }
 
 .tree-list::-webkit-scrollbar-corner,
-.files-wrap::-webkit-scrollbar-corner {
+.files-wrap::-webkit-scrollbar-corner,
+.lyrics-scroll::-webkit-scrollbar-corner {
   background: var(--bg-input);
+}
+
+/* ==========================================================================
+   LYRICS PANE (right of the file browser)
+   ========================================================================== */
+
+.lyrics-pane {
+  width: 20.76923rem;
+  min-width: 15rem;
+  max-width: 23.65385rem;
+  flex: 0 0 auto;
+  background: var(--bg-panel);
+  border: var(--hairline) solid var(--border);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  text-transform: lowercase;
+}
+
+.lyrics-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.46154rem;
+  flex-shrink: 0;
+  padding: 0.38462rem 0.46154rem;
+  background: var(--bg-input);
+  border-bottom: var(--hairline) solid var(--border);
+  font-size: 0.84615rem;
+}
+
+.lyrics-title {
+  color: var(--pink);
+  font-size: 0.92308rem;
+  letter-spacing: 0.03em;
+}
+
+.lyrics-state {
+  margin-left: auto;
+  padding: 0.07692rem 0.38462rem;
+  background: var(--bg-panel);
+  border: var(--hairline) solid var(--border);
+  color: var(--pink);
+  font-size: 0.76923rem;
+  line-height: 1.4;
+}
+
+.lyrics-pane.is-unsynced .lyrics-state {
+  color: var(--fg-muted);
+}
+
+.lyrics-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  background: var(--bg);
+}
+
+.lyrics-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 0.92308rem;
+  /* Small start inset instead of centering space so the first line opens at
+     the top; the bottom padding still lets the final line center. */
+  padding: 0.92308rem 1.15385rem 32vh;
+}
+
+.lyric-line {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 1.07692rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  transition: color 120ms linear;
+}
+
+.lyric-line.is-gap {
+  min-height: 1.45em;
+}
+
+.lyric-line.is-active {
+  color: var(--pink);
+  font-size: 1.15385rem;
+  line-height: 1.35;
+}
+
+.lyrics-pane.is-unsynced .lyric-line {
+  color: var(--fg);
+}
+
+.lyrics-empty {
+  min-height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.15385rem;
+  color: var(--fg-dim);
+  font-size: 0.92308rem;
+  line-height: 1.7;
+  text-align: center;
+}
+
+.lyrics-empty.is-loading {
+  color: var(--fg-muted);
+}
+
+.lyrics-empty.is-error {
+  color: var(--red);
 }
 
 #files {
@@ -2139,6 +2257,18 @@ body.is-q-dragging * {
     max-height: 32vh;
   }
 
+  .lyrics-pane {
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    flex: 0 0 auto;
+    max-height: 30vh;
+  }
+
+  .lyrics-lines {
+    padding: 0.92308rem 0.92308rem 18vh;
+  }
+
   .vol-wrap {
     width: 7.07692rem;
   }
@@ -2193,14 +2323,16 @@ html.tv .app-view.player-collapsed {
 html.tv .tree-list,
 html.tv .files-wrap,
 html.tv .op-drawer,
-html.tv .q-list-wrap {
+html.tv .q-list-wrap,
+html.tv .lyrics-scroll {
   scrollbar-width: none;
 }
 
 html.tv .tree-list::-webkit-scrollbar,
 html.tv .files-wrap::-webkit-scrollbar,
 html.tv .op-drawer::-webkit-scrollbar,
-html.tv .q-list-wrap::-webkit-scrollbar {
+html.tv .q-list-wrap::-webkit-scrollbar,
+html.tv .lyrics-scroll::-webkit-scrollbar {
   width: 0;
   height: 0;
 }

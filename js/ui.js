@@ -1,11 +1,13 @@
 import { EQ_BANDS } from './dsp.js';
 import { SpatialNav } from './spatial.js';
+import { pickActiveLyricIndex } from './lyrics.js';
 
 const THEME_STORAGE_KEY = 'emp_theme_v1';
 const UI_MODE_STORAGE_KEY = 'emp_ui_mode_v1';
 const UI_SCALE_STORAGE_KEY = 'emp_ui_scale_v1';
+const LYRICS_OPEN_STORAGE_KEY = 'emp_lyrics_open_v1';
 
-const DESKTOP_HINT = 'space: play · q: queue · s: shf · r: rpt · e: eq · /: find';
+const DESKTOP_HINT = 'space: play · q: queue · s: shf · r: rpt · e: eq · y: lyrics · /: find';
 const TV_HINT = '◀▶▲▼: move · ok: select · back: previous · ⏯: play';
 
 // Remote / multimedia keys. Values are the legacy keyCodes TV browsers emit.
@@ -172,6 +174,7 @@ export class CopypartyUI {
       activeDrawer: null, // null | 'srch' | 'cfg'
       treeOpen: window.innerWidth > 760,
       playerCollapsed: false,
+      lyricsOpen: true,
       sort: {
         root: { key: 'name', dir: 1 },
         artist: { key: 'year', dir: 1 },
@@ -193,6 +196,11 @@ export class CopypartyUI {
     this._artSigCache = new Map();
     this._albumDiscArtCache = new Map();
     this._discArtGen = 0;
+    this._lyrics = null;
+    this._lyricEls = [];
+    this._activeLyricIndex = -1;
+    this._lyricsGen = 0;
+    this._lyricsResizeObserver = null;
 
     // 10-foot (tv) presentation state; resolves before first paint via the
     // inline boot script in index.html, then kept in sync here.
@@ -206,6 +214,7 @@ export class CopypartyUI {
     this.dom = this.#queryDom();
     this.#buildEqRack();
     this.#buildTranscodeSelectors();
+    this.#initLyricsPane();
     this.#initTheme();
     this.#initVuCanvas();
     this.#initUiMode();
@@ -238,6 +247,7 @@ export class CopypartyUI {
       opaQ: $('opa-q'),
       opaAuc: $('opa-auc'),
       opaCfg: $('opa-cfg'),
+      opaLyr: $('opa-lyr'),
       ops: $('ops'),
       opsHint: $('ops-hint'),
       opDrawer: $('op-drawer'),
@@ -338,6 +348,12 @@ export class CopypartyUI {
       footerSummary: $('footer-summary'),
       footerUp: $('footer-up'),
       footerRoot: $('footer-root'),
+
+      lyricsPane: $('lyrics-pane'),
+      lyricsScroll: $('lyrics-scroll'),
+      lyricsLines: $('lyrics-lines'),
+      lyricsEmpty: $('lyrics-empty'),
+      lyricsState: $('lyrics-state'),
 
       toast: $('toast'),
 
@@ -708,6 +724,7 @@ export class CopypartyUI {
     }
     this.#initVuCanvas();
     if (this._tvNav) this._tvNav.refresh();
+    this.#recenterActiveLyric();
   }
 
   async init() {
@@ -893,6 +910,7 @@ export class CopypartyUI {
     this.dom.opaCfg.addEventListener('click', () => {
       this.#setDrawer(this.state.activeDrawer === 'cfg' ? null : 'cfg');
     });
+    this.dom.opaLyr.addEventListener('click', () => this.#toggleLyricsPane());
 
     // Queue drawer actions ([ q ])
     this.dom.qBtnShf.addEventListener('click', () => this.audio.toggleShuffle());
@@ -1221,6 +1239,7 @@ export class CopypartyUI {
     this.audio.addEventListener('trackchange', (e) => {
       this.#updateNowPlaying(e.detail.track);
       this.#highlightPlayingRow();
+      this.#loadLyricsForTrack(e.detail.track);
     });
 
     this.audio.addEventListener('playstate', (e) => {
@@ -1243,6 +1262,7 @@ export class CopypartyUI {
     this.audio.addEventListener('timeupdate', (e) => {
       const { currentTime, duration, bufferedEnd } = e.detail;
       this.#updateSeekUI(currentTime, duration, bufferedEnd);
+      this.#syncLyricsToTime(currentTime);
       if (this.state.activeDrawer === 'auc') {
         const gr = this.audio.getLimiterReductionDb();
         this.dom.dspGr.textContent = `gr: ${gr.toFixed(1)} db`;
@@ -1414,6 +1434,11 @@ export class CopypartyUI {
       case 'M':
         e.preventDefault();
         this.#togglePlayerBar();
+        break;
+      case 'y':
+      case 'Y':
+        e.preventDefault();
+        this.#toggleLyricsPane();
         break;
       default:
         break;
@@ -3285,6 +3310,183 @@ export class CopypartyUI {
         badge.textContent = isMatch ? (this.audio.isPlaying ? '▶' : '⏸') : 'play';
       }
     }
+  }
+
+  // =========================================================================
+  // LYRICS PANE
+  // =========================================================================
+
+  #initLyricsPane() {
+    let saved = null;
+    try {
+      saved = localStorage.getItem(LYRICS_OPEN_STORAGE_KEY);
+    } catch {
+      // ignore storage failures
+    }
+    if (saved === '0') this.state.lyricsOpen = false;
+    else if (saved === '1') this.state.lyricsOpen = true;
+
+    this.#applyLyricsVisibility({ persist: false });
+    this.#renderLyricsMessage('play a track to load lyrics');
+
+    // Keep the current line centered when the pane changes height (drawer,
+    // collapsed player, TV scaling, window resize, show/hide).
+    if (typeof ResizeObserver === 'function') {
+      this._lyricsResizeObserver = new ResizeObserver(() => {
+        this.#recenterActiveLyric();
+      });
+      this._lyricsResizeObserver.observe(this.dom.lyricsScroll);
+    }
+  }
+
+  #applyLyricsVisibility({ persist = true } = {}) {
+    const open = Boolean(this.state.lyricsOpen);
+    this.dom.lyricsPane.classList.toggle('hidden', !open);
+    this.dom.opaLyr.classList.toggle('active', open);
+    this.dom.opaLyr.setAttribute('aria-expanded', String(open));
+
+    if (persist) {
+      try {
+        localStorage.setItem(LYRICS_OPEN_STORAGE_KEY, open ? '1' : '0');
+      } catch {
+        // ignore storage failures
+      }
+    }
+
+    if (this._tvNav) this._tvNav.refresh();
+
+    if (open) {
+      requestAnimationFrame(() => {
+        if (this.state.lyricsOpen) this.#recenterActiveLyric();
+      });
+    }
+  }
+
+  #toggleLyricsPane() {
+    this.state.lyricsOpen = !this.state.lyricsOpen;
+    this.#applyLyricsVisibility();
+  }
+
+  #renderLyricsMessage(message, kind = '') {
+    this._lyrics = null;
+    this._lyricEls = [];
+    this._activeLyricIndex = -1;
+
+    this.dom.lyricsLines.textContent = '';
+    this.dom.lyricsLines.classList.add('hidden');
+    this.dom.lyricsEmpty.textContent = message;
+    this.dom.lyricsEmpty.classList.remove('hidden');
+    this.dom.lyricsEmpty.classList.toggle('is-error', kind === 'error');
+    this.dom.lyricsEmpty.classList.toggle('is-loading', kind === 'loading');
+    this.dom.lyricsState.textContent = '';
+    this.dom.lyricsState.classList.add('hidden');
+    this.dom.lyricsPane.classList.remove('is-unsynced');
+    this.dom.lyricsScroll.scrollTop = 0;
+  }
+
+  #loadLyricsForTrack(track) {
+    this._lyricsGen += 1;
+    const gen = this._lyricsGen;
+
+    if (!track?.id) {
+      this.#renderLyricsMessage('play a track to load lyrics');
+      return;
+    }
+
+    this.#renderLyricsMessage('looking up lyrics...', 'loading');
+
+    this.api
+      .getLyricsBySongId(String(track.id))
+      .then((lyrics) => {
+        if (gen !== this._lyricsGen) return;
+        if (!lyrics || !Array.isArray(lyrics.lines) || lyrics.lines.length === 0) {
+          this.#renderLyricsMessage('no lyrics for this track');
+          return;
+        }
+        this.#renderLyrics(lyrics);
+      })
+      .catch((err) => {
+        if (gen !== this._lyricsGen) return;
+        console.warn('emp: lyrics lookup failed', err);
+        this.#renderLyricsMessage("couldn't load lyrics from the server", 'error');
+      });
+  }
+
+  #renderLyrics(lyrics) {
+    this._lyrics = lyrics;
+    this._lyricEls = [];
+    this._activeLyricIndex = -1;
+
+    this.dom.lyricsEmpty.classList.add('hidden');
+    this.dom.lyricsEmpty.classList.remove('is-error', 'is-loading');
+    this.dom.lyricsEmpty.textContent = '';
+    this.dom.lyricsPane.classList.toggle('is-unsynced', !lyrics.synced);
+    this.dom.lyricsState.textContent = lyrics.synced ? 'synced' : 'unsynced';
+    this.dom.lyricsState.classList.remove('hidden');
+
+    this.dom.lyricsLines.textContent = '';
+    const fragment = document.createDocumentFragment();
+    lyrics.lines.forEach((line, index) => {
+      const node = el('p', 'lyric-line', line.text);
+      if (!line.text.trim()) node.classList.add('is-gap');
+      node.dataset.lyricIndex = String(index);
+      fragment.appendChild(node);
+      this._lyricEls.push(node);
+    });
+    this.dom.lyricsLines.appendChild(fragment);
+    this.dom.lyricsLines.classList.remove('hidden');
+
+    this.dom.lyricsScroll.scrollTop = 0;
+    this.#syncLyricsToTime(this.audio.getState().currentTime);
+  }
+
+  #syncLyricsToTime(currentTime) {
+    const lyrics = this._lyrics;
+    if (!lyrics?.synced) return;
+
+    const index = pickActiveLyricIndex(lyrics, Number(currentTime) * 1000);
+    if (index === this._activeLyricIndex) return;
+
+    const previous = this._lyricEls[this._activeLyricIndex];
+    if (previous) previous.classList.remove('is-active');
+
+    this._activeLyricIndex = index;
+    if (index < 0) return;
+
+    const current = this._lyricEls[index];
+    if (!current) return;
+    current.classList.add('is-active');
+    this.#centerLyricLine(current);
+  }
+
+  #centerLyricLine(line, { smooth = true } = {}) {
+    const scroller = this.dom.lyricsScroll;
+    if (!line || !scroller) return;
+
+    const viewportHeight = scroller.clientHeight;
+    if (viewportHeight <= 0) return;
+
+    const viewport = scroller.getBoundingClientRect();
+    const rect = line.getBoundingClientRect();
+    const target =
+      scroller.scrollTop +
+      (rect.top - viewport.top) -
+      (viewportHeight - rect.height) / 2;
+    const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    const top = Math.min(maxTop, Math.max(0, target));
+
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (!smooth || reduceMotion || typeof scroller.scrollTo !== 'function') {
+      scroller.scrollTop = top;
+    } else {
+      scroller.scrollTo({ top, behavior: 'smooth' });
+    }
+  }
+
+  #recenterActiveLyric() {
+    if (!this._lyrics?.synced) return;
+    const line = this._lyricEls[this._activeLyricIndex];
+    if (line) this.#centerLyricLine(line, { smooth: false });
   }
 
   // =========================================================================
