@@ -929,8 +929,14 @@ code {
   letter-spacing: 0.03em;
 }
 
-.lyrics-state {
+.lyrics-toolbar-end {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.46154rem;
+}
+
+.lyrics-state {
   padding: 0.07692rem 0.38462rem;
   background: var(--bg-panel);
   border: var(--hairline) solid var(--border);
@@ -950,6 +956,7 @@ code {
   overflow-x: hidden;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
+  scroll-behavior: auto;
   background: var(--bg);
 }
 
@@ -963,13 +970,38 @@ code {
 }
 
 .lyric-line {
+  display: block;
+  width: 100%;
   margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  appearance: none;
   color: var(--fg-muted);
+  font: inherit;
   font-size: 1.07692rem;
   line-height: 1.45;
+  text-align: left;
+  text-transform: lowercase;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   transition: color 120ms linear;
+}
+
+.lyrics-pane.is-original-case .lyric-line {
+  text-transform: none;
+}
+
+.lyric-line.is-clickable {
+  cursor: pointer;
+}
+
+.lyric-line.is-clickable:hover {
+  color: var(--fg);
+}
+
+.lyric-line.is-clickable.is-active:hover {
+  color: var(--pink);
 }
 
 .lyric-line.is-gap {

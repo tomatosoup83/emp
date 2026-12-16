@@ -416,6 +416,14 @@
           <span class="drawer-sep">|</span>
           <button id="cfg-scrobble" class="hw-btn" type="button" title="report plays to the server (scrobbling)">scrobble: on</button>
           <span class="drawer-sep">|</span>
+          <button
+            id="cfg-lyrics-lowercase"
+            class="hw-btn is-violet"
+            type="button"
+            title="show lyrics in lowercase"
+            aria-pressed="true"
+          >lowercase lyrics: on</button>
+          <span class="drawer-sep">|</span>
           <button id="cfg-clear-cache" class="hw-btn" type="button">clear cache</button>
           <button id="cfg-switch-server" class="hw-btn" type="button">switch server / logout</button>
         </div>
@@ -484,7 +492,17 @@
       <aside id="lyrics-pane" class="lyrics-pane" aria-label="lyrics for the current track">
         <div class="lyrics-toolbar">
           <span class="lyrics-title">lyrics</span>
-          <span id="lyrics-state" class="lyrics-state hidden"></span>
+          <span class="lyrics-toolbar-end">
+            <span id="lyrics-state" class="lyrics-state hidden"></span>
+            <button
+              id="btn-lyrics-hide"
+              class="pbtn pbtn-collapse lyrics-hide-btn"
+              type="button"
+              title="hide lyrics (y)"
+              aria-label="hide lyrics"
+              aria-controls="lyrics-pane"
+            >–</button>
+          </span>
         </div>
         <div id="lyrics-scroll" class="lyrics-scroll">
           <div id="lyrics-lines" class="lyrics-lines hidden"></div>

@@ -6,6 +6,7 @@ const THEME_STORAGE_KEY = 'emp_theme_v1';
 const UI_MODE_STORAGE_KEY = 'emp_ui_mode_v1';
 const UI_SCALE_STORAGE_KEY = 'emp_ui_scale_v1';
 const LYRICS_OPEN_STORAGE_KEY = 'emp_lyrics_open_v1';
+const LYRICS_LOWERCASE_STORAGE_KEY = 'emp_lyrics_lowercase_v1';
 
 const DESKTOP_HINT = 'space: play · q: queue · s: shf · r: rpt · e: eq · y: lyrics · /: find';
 const TV_HINT = '◀▶▲▼: move · ok: select · back: previous · ⏯: play';
@@ -175,6 +176,7 @@ export class CopypartyUI {
       treeOpen: window.innerWidth > 760,
       playerCollapsed: false,
       lyricsOpen: true,
+      lyricsLowercase: true,
       sort: {
         root: { key: 'name', dir: 1 },
         artist: { key: 'year', dir: 1 },
@@ -215,6 +217,7 @@ export class CopypartyUI {
     this.#buildEqRack();
     this.#buildTranscodeSelectors();
     this.#initLyricsPane();
+    this.#initLyricsLowercase();
     this.#initTheme();
     this.#initVuCanvas();
     this.#initUiMode();
@@ -318,6 +321,7 @@ export class CopypartyUI {
       cfgServer: $('cfg-server'),
       cfgEngine: $('cfg-engine'),
       cfgScrobble: $('cfg-scrobble'),
+      cfgLyricsLowercase: $('cfg-lyrics-lowercase'),
       cfgClearCache: $('cfg-clear-cache'),
       cfgSwitchServer: $('cfg-switch-server'),
 
@@ -354,6 +358,7 @@ export class CopypartyUI {
       lyricsLines: $('lyrics-lines'),
       lyricsEmpty: $('lyrics-empty'),
       lyricsState: $('lyrics-state'),
+      btnLyricsHide: $('btn-lyrics-hide'),
 
       toast: $('toast'),
 
@@ -911,6 +916,9 @@ export class CopypartyUI {
       this.#setDrawer(this.state.activeDrawer === 'cfg' ? null : 'cfg');
     });
     this.dom.opaLyr.addEventListener('click', () => this.#toggleLyricsPane());
+    this.dom.btnLyricsHide.addEventListener('click', (e) => {
+      this.#hideLyricsPane({ focusToggle: e.detail === 0 });
+    });
 
     // Queue drawer actions ([ q ])
     this.dom.qBtnShf.addEventListener('click', () => this.audio.toggleShuffle());
@@ -1061,6 +1069,10 @@ export class CopypartyUI {
       });
       this.#syncScrobbleUI();
     }
+
+    this.dom.cfgLyricsLowercase.addEventListener('click', () => {
+      this.#toggleLyricsLowercase();
+    });
 
     // Tree controls
     this.dom.btnTreeToggle.addEventListener('click', () => {
@@ -3339,6 +3351,44 @@ export class CopypartyUI {
     }
   }
 
+  #initLyricsLowercase() {
+    let saved = null;
+    try {
+      saved = localStorage.getItem(LYRICS_LOWERCASE_STORAGE_KEY);
+    } catch {
+      // ignore storage failures
+    }
+    if (saved === '0') this.state.lyricsLowercase = false;
+    else if (saved === '1') this.state.lyricsLowercase = true;
+
+    this.#applyLyricsLowercase();
+  }
+
+  #applyLyricsLowercase({ persist = false } = {}) {
+    const on = this.state.lyricsLowercase !== false;
+    this.dom.lyricsPane.classList.toggle('is-original-case', !on);
+
+    const button = this.dom.cfgLyricsLowercase;
+    if (button) {
+      button.textContent = `lowercase lyrics: ${on ? 'on' : 'off'}`;
+      button.classList.toggle('is-violet', on);
+      button.setAttribute('aria-pressed', String(on));
+    }
+
+    if (persist) {
+      try {
+        localStorage.setItem(LYRICS_LOWERCASE_STORAGE_KEY, on ? '1' : '0');
+      } catch {
+        // ignore storage failures
+      }
+    }
+  }
+
+  #toggleLyricsLowercase() {
+    this.state.lyricsLowercase = !this.state.lyricsLowercase;
+    this.#applyLyricsLowercase({ persist: true });
+  }
+
   #applyLyricsVisibility({ persist = true } = {}) {
     const open = Boolean(this.state.lyricsOpen);
     this.dom.lyricsPane.classList.toggle('hidden', !open);
@@ -3365,6 +3415,14 @@ export class CopypartyUI {
   #toggleLyricsPane() {
     this.state.lyricsOpen = !this.state.lyricsOpen;
     this.#applyLyricsVisibility();
+  }
+
+  #hideLyricsPane({ focusToggle = false } = {}) {
+    if (!this.state.lyricsOpen) return;
+    const hadFocus = document.activeElement === this.dom.btnLyricsHide;
+    this.state.lyricsOpen = false;
+    this.#applyLyricsVisibility();
+    if (focusToggle && hadFocus) this.dom.opaLyr.focus();
   }
 
   #renderLyricsMessage(message, kind = '') {
@@ -3427,7 +3485,13 @@ export class CopypartyUI {
     this.dom.lyricsLines.textContent = '';
     const fragment = document.createDocumentFragment();
     lyrics.lines.forEach((line, index) => {
-      const node = el('p', 'lyric-line', line.text);
+      const clickable = lyrics.synced && Boolean(line.text.trim());
+      const node = el(clickable ? 'button' : 'p', 'lyric-line', line.text);
+      if (clickable) {
+        node.type = 'button';
+        node.classList.add('is-clickable');
+        node.addEventListener('click', () => this.#seekToLyricLine(index));
+      }
       if (!line.text.trim()) node.classList.add('is-gap');
       node.dataset.lyricIndex = String(index);
       fragment.appendChild(node);
@@ -3438,6 +3502,14 @@ export class CopypartyUI {
 
     this.dom.lyricsScroll.scrollTop = 0;
     this.#syncLyricsToTime(this.audio.getState().currentTime);
+  }
+
+  #seekToLyricLine(index) {
+    const lyrics = this._lyrics;
+    if (!lyrics?.synced) return;
+    const line = lyrics.lines[index];
+    if (!line || !Number.isFinite(line.startMs)) return;
+    this.audio.seek(Math.max(0, line.startMs / 1000));
   }
 
   #syncLyricsToTime(currentTime) {
@@ -3459,7 +3531,7 @@ export class CopypartyUI {
     this.#centerLyricLine(current);
   }
 
-  #centerLyricLine(line, { smooth = true } = {}) {
+  #centerLyricLine(line) {
     const scroller = this.dom.lyricsScroll;
     if (!line || !scroller) return;
 
@@ -3475,18 +3547,14 @@ export class CopypartyUI {
     const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
     const top = Math.min(maxTop, Math.max(0, target));
 
-    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (!smooth || reduceMotion || typeof scroller.scrollTo !== 'function') {
-      scroller.scrollTop = top;
-    } else {
-      scroller.scrollTo({ top, behavior: 'smooth' });
-    }
+    // Jump directly instead of animating the scroll position.
+    scroller.scrollTop = top;
   }
 
   #recenterActiveLyric() {
     if (!this._lyrics?.synced) return;
     const line = this._lyricEls[this._activeLyricIndex];
-    if (line) this.#centerLyricLine(line, { smooth: false });
+    if (line) this.#centerLyricLine(line);
   }
 
   // =========================================================================
